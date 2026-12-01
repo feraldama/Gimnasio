@@ -34,6 +34,12 @@ const MEDIOS = {
   7: "cancha",
 };
 const GRUPO_ANULACION_CANCHA = 10;
+// Detalle del egreso con que pago.controller anula un pago sin vínculo a
+// caja ("Anul. pago #<id> <medio>"). Ese egreso usa el grupo del MEDIO del
+// pago, que del lado de los egresos es otra categoría (6 = TALLER, ...), así
+// que sólo se reconoce por el detalle. También lo usa el Tablero para no
+// contarlo como gasto.
+const PREFIJO_ANUL_PAGO = "Anul. pago #";
 const RE_ANUL_PAGO = /^Anul\. pago #(\d+)/i;
 
 /** Grupo de un ingreso de caja → medio de cobro del reporte. */
@@ -235,6 +241,7 @@ function armarControlCaja({ usuarios, cobros, egresos, turnos, correcciones }) {
 }
 
 module.exports = {
+  PREFIJO_ANUL_PAGO,
   medioDeCobro,
   esEgresoDeAnulacion,
   montoCorreccion,

@@ -56,6 +56,7 @@ const {
   sqlDiaOperativoPago,
 } = require("../utils/diaOperativo");
 const { armarTablero, mesAnterior } = require("../utils/tablero");
+const { PREFIJO_ANUL_PAGO } = require("../utils/controlCaja");
 const Pago = require("../models/pago.model");
 const { ultimosMeses, armarEvolucion } = require("../utils/evolucion");
 const { rangoMes } = require("../utils/metaSocios");
@@ -215,10 +216,17 @@ async function totalesDeMes(a, m, horaCorte) {
         WHERE r.TipoGastoId = 1
           AND r.TipoGastoGrupoId <> 2
           AND r.TipoGastoGrupoId <> 10
+          -- Anulación de un pago sin vínculo a caja: revierte un cobro, no
+          -- es un gasto, y el pago ya salió de los ingresos al borrarse.
+          -- Usa el grupo del medio del pago, así que va por el detalle
+          -- (ver PREFIJO_ANUL_PAGO en utils/controlCaja.js).
+          -- starts_with en vez de una negacion del operador de patrones:
+          -- config/db.js reescribe ese operador y con NOT delante falla.
+          AND NOT starts_with(r.RegistroDiarioCajaDetalle, ?)
           AND EXTRACT(YEAR FROM ${diaCaja})::int = ?
           AND EXTRACT(MONTH FROM ${diaCaja})::int = ?
         GROUP BY categoria`,
-      [a, m]
+      [PREFIJO_ANUL_PAGO, a, m]
     )
   ).map((r) => ({ categoria: r.categoria, monto: Number(r.monto) || 0 }));
 

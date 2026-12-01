@@ -373,6 +373,24 @@ describe(
       }
     });
 
+    test("una anulación de pago no aparece como gasto (ni como TALLER)", async () => {
+      // pago.controller anula los pagos sin vínculo a caja con un egreso que
+      // usa el grupo del MEDIO del pago (transferencia = 6), que del lado de
+      // los egresos es TALLER. El ingreso ya baja solo: el pago se borra de
+      // `pago`. Contar además el egreso descontaba la anulación dos veces.
+      await mov(F(25), 1, 6, "Anul. pago #123 Transferencia", 150000);
+      try {
+        const t = await pedirTablero();
+        assert.equal(cat(t, "TALLER"), undefined, "no debe listarse como TALLER");
+        assert.equal(t.egresos.monto, 680000, "los egresos no cambian");
+      } finally {
+        await q(
+          "DELETE FROM registrodiariocaja WHERE CajaId = ? AND RegistroDiarioCajaDetalle = 'Anul. pago #123 Transferencia'",
+          [ids.caja]
+        );
+      }
+    });
+
     test("una reserva anulada ('X') sale del ingreso de cancha", async () => {
       await q(
         "UPDATE cancha_reserva SET CanchaReservaEstado = 'X' WHERE CanchaReservaId = ?",
