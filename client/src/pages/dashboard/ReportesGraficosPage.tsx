@@ -27,11 +27,14 @@ import {
 import { usePermiso } from "../../hooks/usePermiso";
 import {
   getReporteGimnasioOcupacion,
+  getReporteGimnasioMetaSocios,
   getReporteCanchaDiario,
   getReporteCantinaDiario,
   getReporteCanchaDesglose,
   getReporteCanchaHeatmap,
   type ReporteGimnasioResponse,
+  type ReporteMetaSociosResponse,
+  type EstadoMetaSocios,
   type ReporteCanchaResponse,
   type ReporteCantinaResponse,
   type ReporteCanchaDesgloseResponse,
@@ -58,7 +61,18 @@ const MESES = [
   "Diciembre",
 ];
 
-// Pinta tres reportes mensuales pedidos por el cliente (whiteboard):
+const ESTADO_META_SOCIOS: Record<
+  EstadoMetaSocios,
+  { texto: string; tone: "success" | "info" | "danger" | "neutral" }
+> = {
+  cumplida: { texto: "Meta cumplida", tone: "success" },
+  en_curso: { texto: "En curso", tone: "info" },
+  no_cumplida: { texto: "No se llegó", tone: "danger" },
+  sin_meta: { texto: "Sin meta definida", tone: "neutral" },
+};
+
+// Pinta los reportes mensuales pedidos por el cliente (whiteboard):
+//   - Gimnasio: meta de socios del mes S1..S4 (personas que pagaron vs meta)
 //   - Gimnasio: ocupacion acumulada S1..S4 (linea)
 //   - Cancha:   ingreso diario D1..D30   (barras + meta)
 //   - Cantina:  rotacion diaria (barras)
@@ -69,6 +83,8 @@ export default function ReportesGraficosPage() {
   const [mes, setMes] = useState<number>(now.getMonth() + 1);
 
   const [gimnasio, setGimnasio] = useState<ReporteGimnasioResponse | null>(null);
+  const [metaSocios, setMetaSocios] =
+    useState<ReporteMetaSociosResponse | null>(null);
   const [cancha, setCancha] = useState<ReporteCanchaResponse | null>(null);
   const [cantina, setCantina] = useState<ReporteCantinaResponse | null>(null);
   const [canchaDesglose, setCanchaDesglose] =
@@ -84,14 +100,16 @@ export default function ReportesGraficosPage() {
     try {
       setLoading(true);
       setError(null);
-      const [g, ca, ct, cd, hm] = await Promise.all([
+      const [g, ms, ca, ct, cd, hm] = await Promise.all([
         getReporteGimnasioOcupacion(anio, mes),
+        getReporteGimnasioMetaSocios(anio, mes),
         getReporteCanchaDiario(anio, mes),
         getReporteCantinaDiario(anio, mes),
         getReporteCanchaDesglose(anio, mes, canchaFiltro),
         getReporteCanchaHeatmap(anio, mes, canchaFiltro),
       ]);
       setGimnasio(g);
+      setMetaSocios(ms);
       setCancha(ca);
       setCantina(ct);
       setCanchaDesglose(cd);
@@ -174,6 +192,77 @@ export default function ReportesGraficosPage() {
 
       {loading && <LoadingState />}
       {error && <ErrorState message={error} />}
+
+      {!loading && !error && metaSocios && (
+        <Card>
+          <CardHeader
+            title="Gimnasio — Meta de socios del mes (S₁..S₄)"
+            description={
+              metaSocios.meta > 0
+                ? `Personas distintas que pagaron en el mes (socios nuevos y renovaciones) vs meta de ${metaSocios.meta}. Cada persona cuenta una vez, en la semana de su primer pago.`
+                : "Personas distintas que pagaron en el mes (socios nuevos y renovaciones). Sin meta definida: cargar META_SOCIOS_MENSUAL en Configuración."
+            }
+          />
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mb-4">
+            <StatCard
+              label="Personas que pagaron"
+              value={String(metaSocios.totalPersonas)}
+              hint={metaSocios.meta > 0 ? `de ${metaSocios.meta}` : undefined}
+            />
+            <StatCard
+              label="Avance de la meta"
+              value={
+                metaSocios.metaPct === null
+                  ? "—"
+                  : `${metaSocios.metaPct.toFixed(1)}%`
+              }
+            />
+            <StatCard
+              label={metaSocios.estado === "no_cumplida" ? "Faltaron" : "Faltan"}
+              value={metaSocios.faltan === null ? "—" : String(metaSocios.faltan)}
+            />
+            <StatCard
+              label="Estado"
+              value={ESTADO_META_SOCIOS[metaSocios.estado].texto}
+              tone={ESTADO_META_SOCIOS[metaSocios.estado].tone}
+            />
+          </div>
+          <div style={{ width: "100%", height: 320 }}>
+            <ResponsiveContainer>
+              <ComposedChart data={metaSocios.data}>
+                <CartesianGrid strokeDasharray="3 3" />
+                <XAxis dataKey="semana" />
+                <YAxis
+                  allowDecimals={false}
+                  domain={[
+                    0,
+                    (max: number) => Math.max(max, metaSocios.meta),
+                  ]}
+                  label={{ value: "Personas", angle: -90, position: "insideLeft" }}
+                />
+                <Tooltip />
+                <Legend />
+                <Bar dataKey="personas" fill="#94a3b8" name="Nuevas en la semana" />
+                <Line
+                  type="monotone"
+                  dataKey="acumulado"
+                  stroke="#2563eb"
+                  strokeWidth={2}
+                  name="Acumulado del mes"
+                />
+                {metaSocios.meta > 0 && (
+                  <ReferenceLine
+                    y={metaSocios.meta}
+                    stroke="#16a34a"
+                    strokeDasharray="6 4"
+                    label={{ value: `Meta ${metaSocios.meta}`, position: "insideTopRight" }}
+                  />
+                )}
+              </ComposedChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+      )}
 
       {!loading && !error && gimnasio && (
         <Card>

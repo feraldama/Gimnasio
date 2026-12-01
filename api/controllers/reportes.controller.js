@@ -13,6 +13,11 @@ const { toLocalISODate, addDaysLocal } = require("../utils/dateUtils");
 const { SQL_DESDE_CON_APERTURAS } = require("../utils/turnoCaja");
 const { sendError } = require("../utils/errors");
 const {
+  semanaDelMes,
+  rangoMes,
+  armarMetaSocios,
+} = require("../utils/metaSocios");
+const {
   obtenerHoraCorte,
   sqlDiaOperativo,
   sqlDiaOperativoPago,
@@ -257,16 +262,56 @@ exports.resumenLocal = async (req, res) => {
   }
 };
 
-// Mapea un dia (1-31) a la semana del mes con bucketing fijo:
-//   dias 1-7   -> 1, 8-14 -> 2, 15-21 -> 3, 22-fin -> 4
-// Esto da exactamente 4 buckets sin importar el largo del mes, que es lo que
-// el cliente dibujo en la pizarra (S1..S4).
-function semanaDelMes(dia) {
-  if (dia <= 7) return 1;
-  if (dia <= 14) return 2;
-  if (dia <= 21) return 3;
-  return 4;
-}
+// semanaDelMes (utils/metaSocios) mapea un dia (1-31) a la semana del mes con
+// bucketing fijo: 1-7 -> 1, 8-14 -> 2, 15-21 -> 3, 22-fin -> 4. Da exactamente
+// 4 buckets sin importar el largo del mes, que es lo que el cliente dibujo en
+// la pizarra (S1..S4).
+
+// ============================================================
+// GIMNASIO - Meta de socios del mes (S1..S4)
+// ============================================================
+// Personas distintas que pagaron en el mes contra META_SOCIOS_MENSUAL. Cada
+// persona cuenta una vez, en la semana de su primer pago del mes.
+// Definiciones en utils/metaSocios.js.
+exports.gimnasioMetaSocios = async (req, res) => {
+  try {
+    const { anio, mes, error } = parseAnioMes(req);
+    if (error) return res.status(400).json({ error });
+
+    const meta = await Configuracion.getNumero("META_SOCIOS_MENSUAL", 200);
+    const { desde, hasta } = rangoMes(anio, mes);
+
+    const filas = await new Promise((resolve, reject) => {
+      db.query(
+        `SELECT EXTRACT(DAY FROM primer_pago)::int AS dia,
+                COUNT(*)::int AS personas
+           FROM (
+             SELECT s.ClienteId, MIN(p.PagoFecha) AS primer_pago
+               FROM pago p
+               JOIN suscripcion s ON s.SuscripcionId = p.SuscripcionId
+              WHERE p.PagoFecha >= ? AND p.PagoFecha < ?
+                AND s.SuscripcionEstado <> 'C'
+              GROUP BY s.ClienteId
+           ) t
+          GROUP BY dia`,
+        [desde, hasta],
+        (err, rows) => (err ? reject(err) : resolve(rows))
+      );
+    });
+
+    res.json(
+      armarMetaSocios({
+        anio,
+        mes,
+        meta,
+        hoy: toLocalISODate(new Date()),
+        filas,
+      })
+    );
+  } catch (e) {
+    sendError(res, e, 500);
+  }
+};
 
 // ============================================================
 // GIMNASIO - Reporte de ocupacion mensual (S1..S4)

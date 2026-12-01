@@ -76,6 +76,40 @@ async function fetchReporte<T>(
 export const getReporteGimnasioOcupacion = (anio: number, mes: number) =>
   fetchReporte<ReporteGimnasioResponse>("/reportes/gimnasio/ocupacion", anio, mes);
 
+// ---------- Meta de socios del mes ----------
+// Personas distintas que pagaron en el mes (nuevos + renovaciones), cada una
+// en la semana de su primer pago, contra META_SOCIOS_MENSUAL.
+export interface ReporteMetaSociosRow {
+  semana: string;
+  personas: number;
+  acumulado: number;
+  metaPct: number | null;
+}
+
+export type EstadoMetaSocios =
+  | "cumplida"
+  | "en_curso"
+  | "no_cumplida"
+  | "sin_meta";
+
+export interface ReporteMetaSociosResponse {
+  anio: number;
+  mes: number;
+  meta: number;
+  data: ReporteMetaSociosRow[];
+  totalPersonas: number;
+  metaPct: number | null;
+  faltan: number | null;
+  estado: EstadoMetaSocios;
+}
+
+export const getReporteGimnasioMetaSocios = (anio: number, mes: number) =>
+  fetchReporte<ReporteMetaSociosResponse>(
+    "/reportes/gimnasio/meta-socios",
+    anio,
+    mes
+  );
+
 export const getReporteCanchaDiario = (anio: number, mes: number) =>
   fetchReporte<ReporteCanchaResponse>("/reportes/cancha/diario", anio, mes);
 

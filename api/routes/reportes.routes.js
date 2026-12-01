@@ -16,6 +16,11 @@ router.get(
   ctrl.gimnasioOcupacion
 );
 router.get(
+  "/gimnasio/meta-socios",
+  requireAnyPerm(LECTORES_REPORTE_GRAFICO, "leer"),
+  ctrl.gimnasioMetaSocios
+);
+router.get(
   "/gimnasio/suscripciones-vigentes",
   requireAnyPerm(LECTORES_REPORTE_SUSCRIPCIONES, "leer"),
   ctrl.gimnasioSuscripcionesVigentes
