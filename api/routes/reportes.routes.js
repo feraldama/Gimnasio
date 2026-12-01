@@ -56,6 +56,12 @@ router.get(
   requireAnyPerm(["REPORTES"], "leer"),
   ctrl.gimnasioIngresosPorPlan
 );
+// Control de caja por usuario (sección Caja de la pantalla de Reportes).
+router.get(
+  "/caja/control-usuarios",
+  requireAnyPerm(["REPORTES"], "leer"),
+  ctrl.cajaControlUsuarios
+);
 // Reporte consolidado "Resumen por local" de la pantalla de Reportes.
 router.get(
   "/resumen-local",

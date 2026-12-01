@@ -479,3 +479,76 @@ export const getIngresosPorPlan = (fechaDesde: string, fechaHasta: string) =>
     { fechaDesde, fechaHasta },
     "Error al obtener ingresos por plan"
   );
+
+// ---------- Control de caja por usuario (sección Caja de Reportes) ----------
+// Definiciones y fuentes en api/utils/controlCaja.js.
+export interface ControlCajaUsuario {
+  usuarioId: string;
+  nombre: string;
+  cobros: {
+    efectivo: number;
+    credito: number;
+    pos: number;
+    voucher: number;
+    transferencia: number;
+    cancha: number;
+    otros: number;
+    total: number;
+    cantidad: number;
+  };
+  gastos: { cantidad: number; monto: number };
+  /** faltantes y sobrantes en positivo; diferencia > 0 = faltante. */
+  turnos: { cantidad: number; conDiferencia: number; faltantes: number; sobrantes: number };
+  anulaciones: { cantidad: number; monto: number };
+  correccionesHechas: number;
+  /** Correcciones que OTRA persona hizo sobre los turnos de este usuario. */
+  correccionesDeOtros: number;
+}
+
+export interface ControlCajaTurno {
+  usuarioId: string;
+  usuarioNombre: string;
+  aperturaId: number;
+  cierreId: number;
+  cierreFecha: string;
+  caja: string;
+  declarado: number;
+  /** > 0 faltante, < 0 sobrante, al momento de cerrar. */
+  diferencia: number;
+  correccionesPosteriores: number;
+}
+
+export interface ControlCajaDetalle {
+  fecha: string;
+  tipo: string;
+  hechoPor: string;
+  hechoPorNombre: string;
+  turnoDe: string | null;
+  turnoDeNombre: string | null;
+  motivo: string;
+  monto: number | null;
+}
+
+export interface ControlCajaResponse {
+  fechaDesde: string;
+  fechaHasta: string;
+  usuarios: ControlCajaUsuario[];
+  turnosConDiferencia: ControlCajaTurno[];
+  detalle: ControlCajaDetalle[];
+  totales: {
+    cobrado: number;
+    gastos: number;
+    faltantes: number;
+    sobrantes: number;
+    anulaciones: number;
+    correcciones: number;
+    turnos: number;
+  };
+}
+
+export const getControlCajaUsuarios = (fechaDesde: string, fechaHasta: string) =>
+  getGerencia<ControlCajaResponse>(
+    "/reportes/caja/control-usuarios",
+    { fechaDesde, fechaHasta },
+    "Error al obtener el control de caja por usuario"
+  );

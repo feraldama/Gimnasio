@@ -10,8 +10,18 @@ const CanchaReserva = require("../models/canchaReserva.model");
 const { CanchaTarifa, siglaDia } = require("../models/canchaTarifa.model");
 const Suscripcion = require("../models/suscripcion.model");
 const Pago = require("../models/pago.model");
-const { toLocalISODate, addDaysLocal } = require("../utils/dateUtils");
-const { SQL_DESDE_CON_APERTURAS } = require("../utils/turnoCaja");
+const {
+  toLocalISODate,
+  addDaysLocal,
+  toLocalSQLDateTime,
+} = require("../utils/dateUtils");
+const {
+  SQL_DESDE_CON_APERTURAS,
+  turnoDeApertura,
+  registrosDelTurno,
+} = require("../utils/turnoCaja");
+const { diferenciaAlCerrar } = require("../utils/ticketCierre");
+const { armarControlCaja } = require("../utils/controlCaja");
 const { sendError } = require("../utils/errors");
 const {
   semanaDelMes,
@@ -386,6 +396,160 @@ exports.gimnasioSociosRecuperar = async (req, res) => {
     sendError(res, e, 500);
   }
 };
+
+// ============================================================
+// CAJA - Control de caja por usuario (gerencia)
+// ============================================================
+// Por cajero: cobros por medio, gastos, turnos con faltante/sobrante,
+// anulaciones y correcciones de caja del período. Fuentes y definiciones en
+// utils/controlCaja.js. Todas las fechas van por día de trabajo.
+exports.cajaControlUsuarios = async (req, res) => {
+  try {
+    const rango = parseRangoFechas(req);
+    if (rango.error) return res.status(400).json({ error: rango.error });
+    const { desde, hasta } = rango;
+    const horaCorte = await obtenerHoraCorte();
+    const diaCaja = sqlDiaOperativo("r.RegistroDiarioCajaFecha", horaCorte);
+    const diaCorreccion = sqlDiaOperativo("c.CorreccionCajaFecha", horaCorte);
+
+    const [usuarios, cobros, egresos, cierres, correcciones] = await Promise.all([
+      consultar(
+        `SELECT UsuarioId AS usuario_id,
+                TRIM(UsuarioNombre || ' ' || UsuarioApellido) AS nombre
+           FROM usuario`,
+        []
+      ),
+      // Ingresos de caja (sin aperturas) por usuario y grupo = medio.
+      consultar(
+        `SELECT r.UsuarioId AS usuario_id, r.TipoGastoGrupoId AS grupo,
+                COUNT(*)::int AS cantidad,
+                COALESCE(SUM(r.RegistroDiarioCajaMonto), 0)::bigint AS monto
+           FROM registrodiariocaja r
+          WHERE r.TipoGastoId = 2 AND r.TipoGastoGrupoId <> 2
+            AND ${diaCaja} BETWEEN ?::date AND ?::date
+          GROUP BY r.UsuarioId, r.TipoGastoGrupoId`,
+        [desde, hasta]
+      ),
+      // Egresos (sin cierres), uno por fila: hay que separar anulaciones.
+      consultar(
+        `SELECT r.RegistroDiarioCajaId AS id, r.UsuarioId AS usuario_id,
+                to_char(r.RegistroDiarioCajaFecha, 'YYYY-MM-DD HH24:MI') AS fecha,
+                r.TipoGastoGrupoId AS grupo, r.RegistroDiarioCajaDetalle AS detalle,
+                r.RegistroDiarioCajaMonto AS monto
+           FROM registrodiariocaja r
+          WHERE r.TipoGastoId = 1 AND r.TipoGastoGrupoId <> 2
+            AND ${diaCaja} BETWEEN ?::date AND ?::date`,
+        [desde, hasta]
+      ),
+      // Cierres del período con la apertura de su turno (misma caja y
+      // usuario, la última antes del cierre: ver utils/turnoCaja.js).
+      consultar(
+        `SELECT r.RegistroDiarioCajaId AS cierre_id, ap.ap_id AS apertura_id
+           FROM registrodiariocaja r
+           JOIN LATERAL (
+             SELECT MAX(a.RegistroDiarioCajaId) AS ap_id
+               FROM registrodiariocaja a
+              WHERE a.CajaId = r.CajaId AND a.UsuarioId = r.UsuarioId
+                AND a.TipoGastoId = 2 AND a.TipoGastoGrupoId = 2
+                AND a.RegistroDiarioCajaId < r.RegistroDiarioCajaId
+           ) ap ON ap.ap_id IS NOT NULL
+          WHERE r.TipoGastoId = 1 AND r.TipoGastoGrupoId = 2
+            AND ${diaCaja} BETWEEN ?::date AND ?::date
+          ORDER BY r.RegistroDiarioCajaId`,
+        [desde, hasta]
+      ),
+      // Correcciones con el dueño del turno corregido.
+      consultar(
+        `SELECT c.*, to_char(c.CorreccionCajaFecha, 'YYYY-MM-DD HH24:MI') AS fecha_txt,
+                a.UsuarioId AS dueno_turno
+           FROM correccioncaja c
+           LEFT JOIN registrodiariocaja a ON a.RegistroDiarioCajaId = c.AperturaId
+          WHERE ${diaCorreccion} BETWEEN ?::date AND ?::date
+          ORDER BY c.CorreccionCajaId`,
+        [desde, hasta]
+      ),
+    ]);
+
+    // Diferencia al cerrar de cada turno, igual que el ticket de cierre:
+    // la guardada (migración 026) o reconstruida en cierres viejos.
+    const turnos = await conConexion(async (conn) => {
+      const out = [];
+      for (const c of cierres) {
+        const turno = await turnoDeApertura(conn, Number(c.apertura_id));
+        if (!turno || Number(turno.cierreId) !== Number(c.cierre_id)) continue;
+        const registros = await registrosDelTurno(conn, turno);
+        const [corrTurno] = await conn.query(
+          `SELECT * FROM correccioncaja WHERE AperturaId = ? ORDER BY CorreccionCajaId`,
+          [turno.aperturaId]
+        );
+        const cierreReg = registros.find(
+          (r) => Number(r.RegistroDiarioCajaId) === Number(turno.cierreId)
+        );
+        out.push({
+          usuarioId: turno.usuarioId,
+          aperturaId: turno.aperturaId,
+          cierreId: turno.cierreId,
+          cierreFecha: toLocalSQLDateTime(new Date(turno.cierreFecha)).slice(0, 16),
+          caja: turno.apertura.CajaDescripcion || `Caja ${turno.cajaId}`,
+          declarado: Number(cierreReg?.RegistroDiarioCajaMonto) || 0,
+          diferencia: diferenciaAlCerrar({
+            cierre: cierreReg,
+            apertura: turno.apertura,
+            registros,
+            correcciones: corrTurno,
+            turno,
+          }),
+          correccionesPosteriores: corrTurno.filter((x) => x.CierreId != null).length,
+        });
+      }
+      return out;
+    });
+
+    res.json({
+      fechaDesde: desde,
+      fechaHasta: hasta,
+      ...armarControlCaja({
+        usuarios: usuarios.map((u) => ({
+          usuarioId: u.usuario_id,
+          nombre: u.nombre || u.usuario_id,
+        })),
+        cobros: cobros.map((r) => ({
+          usuarioId: r.usuario_id,
+          grupo: Number(r.grupo),
+          cantidad: Number(r.cantidad),
+          monto: Number(r.monto),
+        })),
+        egresos: egresos.map((r) => ({
+          id: Number(r.id),
+          usuarioId: r.usuario_id,
+          fecha: r.fecha,
+          TipoGastoGrupoId: Number(r.grupo),
+          Detalle: r.detalle,
+          monto: Number(r.monto),
+        })),
+        turnos,
+        correcciones: correcciones.map((c) => ({
+          ...c,
+          id: Number(c.CorreccionCajaId),
+          fecha: c.fecha_txt,
+          usuarioId: c.UsuarioId,
+          duenoTurno: c.dueno_turno,
+        })),
+      }),
+    });
+  } catch (e) {
+    sendError(res, e, 500);
+  }
+};
+
+async function conConexion(fn) {
+  const conn = await db.promise().getConnection();
+  try {
+    return await fn(conn);
+  } finally {
+    conn.release();
+  }
+}
 
 // ============================================================
 // GIMNASIO - Ingresos por plan (gerencia)

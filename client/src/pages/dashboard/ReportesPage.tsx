@@ -36,6 +36,7 @@ import {
   getResumenLocal,
   getSociosRecuperar,
   getIngresosPorPlan,
+  getControlCajaUsuarios,
 } from "../../services/reportes.service";
 import { generarPDFResumenLocal } from "../../utils/pdfResumenLocal";
 import {
@@ -286,6 +287,14 @@ const ReportesPage: React.FC = () => {
     () => `${todayLocalISO().slice(0, 8)}01`,
   );
   const [fechaHastaPlan, setFechaHastaPlan] = useState(() => todayLocalISO());
+
+  // Control de caja por usuario
+  const [fechaDesdeControl, setFechaDesdeControl] = useState(
+    () => `${todayLocalISO().slice(0, 8)}01`,
+  );
+  const [fechaHastaControl, setFechaHastaControl] = useState(() =>
+    todayLocalISO(),
+  );
 
   // Resumen por local (Gimnasio / Salón / total general)
   const [fechaDesdeLocal, setFechaDesdeLocal] = useState(() => {
@@ -1544,6 +1553,183 @@ const ReportesPage: React.FC = () => {
     }
   };
 
+  const handleGenerarReporteControlCaja = async () => {
+    if (!fechaDesdeControl || !fechaHastaControl) {
+      setError("Debes seleccionar ambas fechas");
+      return;
+    }
+    if (fechaDesdeControl > fechaHastaControl) {
+      setError("La fecha desde no puede ser mayor que la fecha hasta");
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const r = await getControlCajaUsuarios(fechaDesdeControl, fechaHastaControl);
+      const { jsPDF, autoTable } = await loadPdf();
+      const doc = new jsPDF({ orientation: "landscape" });
+      const finalY = () =>
+        (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable
+          .finalY;
+      const gs = (n: number | null) => (n === null ? "-" : formatMiles(n));
+      const derecha = { halign: "right" as const };
+
+      doc.setFontSize(16);
+      doc.text("Control de caja por usuario", 14, 16);
+      doc.setFontSize(10);
+      doc.text(
+        `Período: ${formatearFecha(r.fechaDesde)} al ${formatearFecha(r.fechaHasta)} — por día de trabajo`,
+        14,
+        23,
+      );
+      const t = r.totales;
+      doc.text(
+        `Cobrado: Gs. ${formatMiles(t.cobrado)}  |  Turnos: ${t.turnos}  |  Faltantes: Gs. ${formatMiles(t.faltantes)}  |  Sobrantes: Gs. ${formatMiles(t.sobrantes)}  |  Anulaciones: ${t.anulaciones}  |  Correcciones: ${t.correcciones}`,
+        14,
+        29,
+      );
+
+      // 1) Resumen por usuario
+      autoTable(doc, {
+        head: [
+          [
+            "Usuario",
+            "Efectivo",
+            "POS",
+            "Transf.",
+            "Otros",
+            "Cancha",
+            "Total cobrado",
+            "Gastos",
+            "Turnos",
+            "Faltantes",
+            "Sobrantes",
+            "Anulaciones",
+            "Correc. hechas",
+            "Correc. de otros",
+          ],
+        ],
+        body: r.usuarios.map((u) => [
+          u.nombre,
+          formatMiles(u.cobros.efectivo),
+          formatMiles(u.cobros.pos),
+          formatMiles(u.cobros.transferencia),
+          formatMiles(u.cobros.voucher + u.cobros.credito + u.cobros.otros),
+          formatMiles(u.cobros.cancha),
+          formatMiles(u.cobros.total),
+          formatMiles(u.gastos.monto),
+          u.turnos.conDiferencia > 0
+            ? `${u.turnos.cantidad} (${u.turnos.conDiferencia} c/dif.)`
+            : String(u.turnos.cantidad),
+          formatMiles(u.turnos.faltantes),
+          formatMiles(u.turnos.sobrantes),
+          u.anulaciones.cantidad > 0
+            ? `${u.anulaciones.cantidad} (${formatMiles(u.anulaciones.monto)})`
+            : "0",
+          String(u.correccionesHechas),
+          String(u.correccionesDeOtros),
+        ]),
+        startY: 34,
+        theme: "grid",
+        headStyles: { fillColor: [30, 64, 175], fontSize: 7.5 },
+        styles: { fontSize: 7.5 },
+        margin: { left: 10, right: 10 },
+        columnStyles: Object.fromEntries(
+          Array.from({ length: 13 }, (_, i) => [i + 1, derecha]),
+        ),
+      });
+
+      // 2) Turnos con diferencia
+      let y = finalY() + 9;
+      doc.setFontSize(11);
+      doc.text("TURNOS CON FALTANTE O SOBRANTE", 14, y);
+      if (r.turnosConDiferencia.length === 0) {
+        doc.setFontSize(9);
+        doc.text("Ningún turno cerró con diferencia en el período.", 14, y + 6);
+        y += 12;
+      } else {
+        autoTable(doc, {
+          head: [["Cierre", "Usuario", "Caja", "Declarado", "Diferencia", "Correc. después"]],
+          body: r.turnosConDiferencia.map((x) => [
+            formatearFechaHora(x.cierreFecha),
+            x.usuarioNombre,
+            x.caja,
+            formatMiles(x.declarado),
+            x.diferencia > 0
+              ? `Faltó ${formatMiles(x.diferencia)}`
+              : `Sobró ${formatMiles(-x.diferencia)}`,
+            String(x.correccionesPosteriores),
+          ]),
+          startY: y + 3,
+          theme: "grid",
+          headStyles: { fillColor: [180, 83, 9], fontSize: 8 },
+          styles: { fontSize: 8 },
+          margin: { left: 10, right: 10 },
+          columnStyles: { 3: derecha, 4: derecha, 5: derecha },
+        });
+        y = finalY() + 9;
+      }
+
+      // 3) Anulaciones y correcciones
+      if (y > 180) {
+        doc.addPage();
+        y = 16;
+      }
+      doc.setFontSize(11);
+      doc.text("ANULACIONES Y CORRECCIONES", 14, y);
+      if (r.detalle.length === 0) {
+        doc.setFontSize(9);
+        doc.text("No hubo anulaciones ni correcciones de caja en el período.", 14, y + 6);
+        y += 12;
+      } else {
+        autoTable(doc, {
+          head: [["Fecha", "Qué", "Hecho por", "Turno de", "Motivo / detalle", "Monto"]],
+          body: r.detalle.map((d) => [
+            formatearFechaHora(d.fecha),
+            d.tipo,
+            d.hechoPorNombre,
+            d.turnoDeNombre ?? "-",
+            d.motivo,
+            gs(d.monto),
+          ]),
+          startY: y + 3,
+          theme: "grid",
+          headStyles: { fillColor: [100, 116, 139], fontSize: 8 },
+          styles: { fontSize: 8 },
+          margin: { left: 10, right: 10 },
+          columnStyles: { 5: derecha },
+        });
+        y = finalY() + 8;
+      }
+
+      if (y > 185) {
+        doc.addPage();
+        y = 16;
+      }
+      doc.setFontSize(7.5);
+      doc.text(
+        [
+          "Cobrado: ingresos de caja registrados por cada usuario (gimnasio, cantina, cancha y cobros de crédito). Cancha guarda todos los medios juntos. Otros = voucher y crédito.",
+          "Faltante/sobrante: diferencia de cada turno al cerrar, la misma del ticket de cierre. Correc. de otros: correcciones que otra persona hizo sobre los turnos de ese usuario.",
+          "Anulaciones: ventas y pagos anulados, y cobros de cancha anulados, por quien anuló. Las anulaciones de reservas y suscripciones no guardan el usuario y no aparecen.",
+        ],
+        14,
+        y,
+      );
+
+      entregarPDF(
+        doc,
+        `control_caja_usuarios_${r.fechaDesde}_${r.fechaHasta}.pdf`,
+      );
+      setReporteActivo(null);
+    } catch (err) {
+      const e = err as { message?: string };
+      setError(e?.message || "Error al generar el control de caja");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleGenerarReporteCobranza = async () => {
     if (!fechaDesdeCobranza || !fechaHastaCobranza) {
       setError("Debes seleccionar ambas fechas");
@@ -2300,9 +2486,19 @@ const ReportesPage: React.FC = () => {
             <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
               Caja
             </h2>
-            <span className="text-xs text-slate-400">3 reportes</span>
+            <span className="text-xs text-slate-400">4 reportes</span>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 mb-3">
+            {renderCard(
+              "Control de caja por usuario",
+              "Por cajero: cobrado por medio, faltantes y sobrantes, anulaciones y correcciones de caja.",
+              "🕵️",
+              "border-indigo-300",
+              () => {
+                setError(null);
+                setReporteActivo("controlcaja");
+              },
+            )}
             {renderCard(
               "Resumen por local",
               "Gimnasio y Salón por separado y total general: suscripciones, ventas, caja, faltantes, créditos y stock.",
@@ -2672,6 +2868,7 @@ const ReportesPage: React.FC = () => {
                 {reporteActivo === "masvendidos" && "Productos más vendidos"}
                 {reporteActivo === "origen" && "Ingresos por origen"}
                 {reporteActivo === "local" && "Resumen por local"}
+                {reporteActivo === "controlcaja" && "Control de caja por usuario"}
               </h3>
               <button
                 onClick={() => setReporteActivo(null)}
@@ -2858,6 +3055,48 @@ const ReportesPage: React.FC = () => {
                   onClick={handleGenerarReporteCobranza}
                   disabled={loading}
                   className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2 rounded-md shadow-sm transition disabled:opacity-50"
+                >
+                  {loading ? "Generando…" : "Generar PDF"}
+                </button>
+              </div>
+            )}
+
+            {reporteActivo === "controlcaja" && (
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-sm font-medium text-slate-700 mb-1">
+                      Desde
+                    </label>
+                    <input
+                      type="date"
+                      value={fechaDesdeControl}
+                      onChange={(e) => setFechaDesdeControl(e.target.value)}
+                      className="w-full px-3 py-1.5 border border-slate-300 rounded-md text-sm"
+                      disabled={loading}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-slate-700 mb-1">
+                      Hasta
+                    </label>
+                    <input
+                      type="date"
+                      value={fechaHastaControl}
+                      onChange={(e) => setFechaHastaControl(e.target.value)}
+                      className="w-full px-3 py-1.5 border border-slate-300 rounded-md text-sm"
+                      disabled={loading}
+                    />
+                  </div>
+                </div>
+                <p className="text-xs text-slate-500">
+                  Incluye el detalle de cada turno con diferencia y de cada
+                  anulación o corrección de caja.
+                </p>
+                <button
+                  onClick={handleGenerarReporteControlCaja}
+                  disabled={loading}
+                  className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2 rounded-md shadow-sm transition disabled:opacity-50"
                 >
                   {loading ? "Generando…" : "Generar PDF"}
                 </button>
