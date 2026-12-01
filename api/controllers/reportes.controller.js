@@ -22,6 +22,7 @@ const {
 } = require("../utils/turnoCaja");
 const { diferenciaAlCerrar } = require("../utils/ticketCierre");
 const { armarControlCaja } = require("../utils/controlCaja");
+const { fechaDeCorte, armarPerfil } = require("../utils/perfilSocios");
 const { sendError } = require("../utils/errors");
 const {
   semanaDelMes,
@@ -392,6 +393,27 @@ exports.gimnasioSociosRecuperar = async (req, res) => {
       data,
       resumen: resumirSociosRecuperar(data),
     });
+  } catch (e) {
+    sendError(res, e, 500);
+  }
+};
+
+// ============================================================
+// GIMNASIO - Perfil de los socios (Reportes Gráficos)
+// ============================================================
+// Socios activos a la fecha de corte por sexo, edad y plan, más la lista de
+// los que tienen datos a corregir. Definiciones en utils/perfilSocios.js.
+exports.gimnasioPerfilSocios = async (req, res) => {
+  try {
+    const { anio, mes, error } = parseAnioMes(req);
+    if (error) return res.status(400).json({ error });
+    const fechaCorte = fechaDeCorte(anio, mes, toLocalISODate(new Date()));
+
+    // Misma regla de activos que el Tablero (contarMes): ver
+    // Suscripcion.sociosActivosAl.
+    const socios = await Suscripcion.sociosActivosAl(fechaCorte);
+
+    res.json({ anio, mes, ...armarPerfil({ fechaCorte, socios }) });
   } catch (e) {
     sendError(res, e, 500);
   }

@@ -552,3 +552,40 @@ export const getControlCajaUsuarios = (fechaDesde: string, fechaHasta: string) =
     { fechaDesde, fechaHasta },
     "Error al obtener el control de caja por usuario"
   );
+
+// ---------- Perfil de los socios (Reportes Gráficos) ----------
+// Socios activos a la fecha de corte (fin del mes, u hoy si no terminó) por
+// sexo, edad y plan. Definiciones en api/utils/perfilSocios.js.
+export interface PerfilFila {
+  F: number;
+  M: number;
+  sinDato: number;
+  total: number;
+}
+
+export interface ReportePerfilSociosResponse {
+  anio: number;
+  mes: number;
+  fechaCorte: string;
+  total: number;
+  porSexo: { F: number; M: number; sinDato: number };
+  /** Orden fijo; incluye "Sin fecha" y "Fecha inválida" al final. */
+  porEdad: (PerfilFila & { rango: string })[];
+  /** Promedio de las edades válidas; null si no hay ninguna. */
+  edadPromedio: number | null;
+  porPlan: (PerfilFila & { plan: string })[];
+  conDatosCompletos: number;
+  aCorregir: {
+    clienteId: number;
+    nombre: string;
+    telefono: string;
+    problemas: string[];
+  }[];
+}
+
+export const getReporteGimnasioPerfilSocios = (anio: number, mes: number) =>
+  fetchReporte<ReportePerfilSociosResponse>(
+    "/reportes/gimnasio/perfil-socios",
+    anio,
+    mes
+  );

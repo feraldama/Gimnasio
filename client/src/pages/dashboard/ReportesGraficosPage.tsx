@@ -28,12 +28,14 @@ import { usePermiso } from "../../hooks/usePermiso";
 import {
   getReporteGimnasioOcupacion,
   getReporteGimnasioMetaSocios,
+  getReporteGimnasioPerfilSocios,
   getReporteCanchaDiario,
   getReporteCantinaDiario,
   getReporteCanchaDesglose,
   getReporteCanchaHeatmap,
   type ReporteGimnasioResponse,
   type ReporteMetaSociosResponse,
+  type ReportePerfilSociosResponse,
   type EstadoMetaSocios,
   type ReporteCanchaResponse,
   type ReporteCantinaResponse,
@@ -71,6 +73,14 @@ const ESTADO_META_SOCIOS: Record<
   sin_meta: { texto: "Sin meta definida", tone: "neutral" },
 };
 
+// Perfil de los socios: orden categórico fijo (validado contra daltonismo) y
+// gris para el dato faltante.
+const COLOR_SEXO = { F: "#257de0", M: "#f47230", sinDato: "#94a3b8" } as const;
+// Rangos que no son una edad: van como texto y no en el gráfico.
+const RANGOS_SIN_EDAD = ["Sin fecha", "Fecha inválida"];
+const pctDe = (n: number, total: number) =>
+  total > 0 ? `${Math.round((n / total) * 100)}% de los activos` : undefined;
+
 // Pinta los reportes mensuales pedidos por el cliente (whiteboard):
 //   - Gimnasio: meta de socios del mes S1..S4 (personas que pagaron vs meta)
 //   - Gimnasio: ocupacion acumulada S1..S4 (linea)
@@ -85,6 +95,8 @@ export default function ReportesGraficosPage() {
   const [gimnasio, setGimnasio] = useState<ReporteGimnasioResponse | null>(null);
   const [metaSocios, setMetaSocios] =
     useState<ReporteMetaSociosResponse | null>(null);
+  const [perfil, setPerfil] =
+    useState<ReportePerfilSociosResponse | null>(null);
   const [cancha, setCancha] = useState<ReporteCanchaResponse | null>(null);
   const [cantina, setCantina] = useState<ReporteCantinaResponse | null>(null);
   const [canchaDesglose, setCanchaDesglose] =
@@ -100,9 +112,10 @@ export default function ReportesGraficosPage() {
     try {
       setLoading(true);
       setError(null);
-      const [g, ms, ca, ct, cd, hm] = await Promise.all([
+      const [g, ms, pf, ca, ct, cd, hm] = await Promise.all([
         getReporteGimnasioOcupacion(anio, mes),
         getReporteGimnasioMetaSocios(anio, mes),
+        getReporteGimnasioPerfilSocios(anio, mes),
         getReporteCanchaDiario(anio, mes),
         getReporteCantinaDiario(anio, mes),
         getReporteCanchaDesglose(anio, mes, canchaFiltro),
@@ -110,6 +123,7 @@ export default function ReportesGraficosPage() {
       ]);
       setGimnasio(g);
       setMetaSocios(ms);
+      setPerfil(pf);
       setCancha(ca);
       setCantina(ct);
       setCanchaDesglose(cd);
@@ -261,6 +275,153 @@ export default function ReportesGraficosPage() {
               </ComposedChart>
             </ResponsiveContainer>
           </div>
+        </Card>
+      )}
+
+      {!loading && !error && perfil && (
+        <Card>
+          <CardHeader
+            title="Gimnasio — Perfil de los socios"
+            description={`Socios activos al ${perfil.fechaCorte.split("-").reverse().join("/")} por sexo, edad y plan.`}
+          />
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-4">
+            <StatCard label="Socios activos" value={String(perfil.total)} />
+            <StatCard
+              label="Mujeres"
+              value={String(perfil.porSexo.F)}
+              hint={pctDe(perfil.porSexo.F, perfil.total)}
+            />
+            <StatCard
+              label="Hombres"
+              value={String(perfil.porSexo.M)}
+              hint={pctDe(perfil.porSexo.M, perfil.total)}
+            />
+            <StatCard
+              label="Edad promedio"
+              value={
+                perfil.edadPromedio === null
+                  ? "—"
+                  : `${perfil.edadPromedio.toLocaleString("es-PY")} años`
+              }
+              hint="Sólo edades válidas"
+            />
+            <StatCard
+              label="Datos a corregir"
+              value={String(perfil.aCorregir.length)}
+              hint={`${perfil.conDatosCompletos} con datos completos`}
+              tone={perfil.aCorregir.length > 0 ? "warning" : "success"}
+            />
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div>
+              <h3 className="mb-2 text-sm font-semibold text-slate-700">
+                Por rango de edad
+              </h3>
+              <div style={{ width: "100%", height: 280 }}>
+                <ResponsiveContainer>
+                  <BarChart
+                    data={perfil.porEdad.filter((x) => !RANGOS_SIN_EDAD.includes(x.rango))}
+                    barCategoryGap="20%"
+                  >
+                    <CartesianGrid vertical={false} stroke="#e2e8f0" />
+                    <XAxis dataKey="rango" tick={{ fontSize: 11, fill: "#475569" }} />
+                    <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: "#475569" }} width={32} />
+                    <Tooltip cursor={{ fill: "#f1f5f9" }} />
+                    <Legend
+                      wrapperStyle={{ fontSize: 12 }}
+                      itemSorter={null}
+                      formatter={(v: string) => <span style={{ color: "#475569" }}>{v}</span>}
+                    />
+                    <Bar dataKey="F" name="Mujeres" stackId="s" fill={COLOR_SEXO.F} stroke="#ffffff" strokeWidth={1} />
+                    <Bar dataKey="M" name="Hombres" stackId="s" fill={COLOR_SEXO.M} stroke="#ffffff" strokeWidth={1} />
+                    <Bar
+                      dataKey="sinDato"
+                      name="Sin sexo"
+                      stackId="s"
+                      fill={COLOR_SEXO.sinDato}
+                      stroke="#ffffff"
+                      strokeWidth={1}
+                      radius={[4, 4, 0, 0]}
+                    />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+              <p className="mt-1 text-xs text-slate-500">
+                Fuera del gráfico:{" "}
+                {perfil.porEdad
+                  .filter((x) => RANGOS_SIN_EDAD.includes(x.rango))
+                  .map((x) => `${x.rango.toLowerCase()} ${x.total}`)
+                  .join(" · ")}
+                .
+              </p>
+            </div>
+
+            <div>
+              <h3 className="mb-2 text-sm font-semibold text-slate-700">
+                Por plan
+              </h3>
+              <div className="overflow-x-auto">
+                <table className="min-w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-left text-xs uppercase tracking-wider text-slate-500">
+                      <th className="py-2 pr-3">Plan</th>
+                      <th className="py-2 pr-3 text-right">Mujeres</th>
+                      <th className="py-2 pr-3 text-right">Hombres</th>
+                      <th className="py-2 pr-3 text-right">Sin sexo</th>
+                      <th className="py-2 text-right">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody className="tabular-nums">
+                    {perfil.porPlan.map((p) => (
+                      <tr key={p.plan} className="border-b border-slate-100 last:border-0">
+                        <td className="py-1.5 pr-3 text-slate-800">{p.plan}</td>
+                        <td className="py-1.5 pr-3 text-right">{p.F}</td>
+                        <td className="py-1.5 pr-3 text-right">{p.M}</td>
+                        <td className="py-1.5 pr-3 text-right">{p.sinDato}</td>
+                        <td className="py-1.5 text-right font-semibold">{p.total}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="mt-2 text-xs text-slate-500">
+                Quien tiene dos planes a la vez cuenta en los dos.
+              </p>
+            </div>
+          </div>
+
+          {perfil.aCorregir.length > 0 && (
+            <details className="mt-4 border-t border-slate-200 pt-3">
+              <summary className="cursor-pointer text-sm font-medium text-slate-700">
+                Socios activos con datos a corregir ({perfil.aCorregir.length})
+              </summary>
+              <p className="mt-2 text-xs text-slate-500">
+                Completar en la ficha del cliente. Una fecha de nacimiento de
+                este año o de hace menos de 10 años es casi seguro un error de carga.
+              </p>
+              <div className="mt-2 max-h-80 overflow-auto">
+                <table className="min-w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-left text-xs uppercase tracking-wider text-slate-500">
+                      <th className="py-2 pr-3">Socio</th>
+                      <th className="py-2 pr-3">Teléfono</th>
+                      <th className="py-2">Qué falta</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {perfil.aCorregir.map((s) => (
+                      <tr key={s.clienteId} className="border-b border-slate-100 last:border-0">
+                        <td className="py-1.5 pr-3 text-slate-800">{s.nombre}</td>
+                        <td className="py-1.5 pr-3 whitespace-nowrap">{s.telefono || "—"}</td>
+                        <td className="py-1.5 text-slate-600">{s.problemas.join(", ")}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          )}
         </Card>
       )}
 

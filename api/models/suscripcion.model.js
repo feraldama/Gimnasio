@@ -68,6 +68,48 @@ function buildSuscripcionFilters(filters = {}) {
 }
 
 const Suscripcion = {
+  /**
+   * Socios activos a una fecha ('YYYY-MM-DD'), una fila por socio: clientes
+   * con alguna suscripción que no esté anulada ni suspendida (estado distinto
+   * de 'C' y 'S') y cubra esa fecha. Es la regla de "activos al cierre" del
+   * Tablero. Lo usa el reporte Perfil de los socios.
+   *
+   * @returns {Promise<Array<{ clienteId:number, nombre:string, telefono:string,
+   *   sexo:string, fechaNacimiento:string|null, planes:string[] }>>}
+   */
+  sociosActivosAl: (fecha) =>
+    new Promise((resolve, reject) => {
+      db.query(
+        `SELECT c.ClienteId AS cliente_id,
+                TRIM(c.ClienteNombre || ' ' || COALESCE(c.ClienteApellido, '')) AS nombre,
+                c.ClienteTelefono AS telefono,
+                c.ClienteSexo AS sexo,
+                c.ClienteFechaNacimiento::text AS nacimiento,
+                array_agg(DISTINCT p.PlanNombre) AS planes
+           FROM suscripcion s
+           JOIN clientes c ON c.ClienteId = s.ClienteId
+           JOIN plan p ON p.PlanId = s.PlanId
+          WHERE s.SuscripcionEstado NOT IN ('C', 'S')
+            AND ?::date BETWEEN DATE(s.SuscripcionFechaInicio) AND DATE(s.SuscripcionFechaFin)
+          GROUP BY c.ClienteId, c.ClienteNombre, c.ClienteApellido, c.ClienteTelefono,
+                   c.ClienteSexo, c.ClienteFechaNacimiento`,
+        [fecha],
+        (err, rows) =>
+          err
+            ? reject(err)
+            : resolve(
+                rows.map((f) => ({
+                  clienteId: Number(f.cliente_id),
+                  nombre: f.nombre,
+                  telefono: f.telefono || "",
+                  sexo: f.sexo,
+                  fechaNacimiento: f.nacimiento,
+                  planes: f.planes || [],
+                }))
+              )
+      );
+    }),
+
   getAll: () => {
     return new Promise((resolve, reject) => {
       // `TotalPagado` y `SaldoPendiente` salen del LATERAL que ya estaba acá
