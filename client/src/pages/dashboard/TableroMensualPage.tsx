@@ -8,6 +8,9 @@ import {
   CartesianGrid,
   Tooltip,
   Cell,
+  Legend,
+  LineChart,
+  Line,
 } from "recharts";
 import {
   ArrowTrendingUpIcon,
@@ -33,6 +36,8 @@ import { usePermiso } from "../../hooks/usePermiso";
 import {
   getTableroMensual,
   getCrecimiento,
+  getEvolucion,
+  type EvolucionResponse,
   type TableroMensualResponse,
   type BloqueComparativo,
   type CrecimientoResponse,
@@ -58,6 +63,23 @@ const MESES = [
 // calcular (mes anterior en cero, meta sin cargar, sin ingresos) y hay que
 // mostrar "—", nunca 0: un 0% leería como fracaso donde no hay dato.
 const pct = (v: number | null) => (v === null ? "—" : `${v}%`);
+
+// Colores por línea de negocio en la Evolución: orden categórico fijo
+// (validado contra daltonismo; el contraste bajo de naranja y aqua se
+// compensa con la leyenda y la tabla con todas las cifras).
+const COLOR_LINEA = {
+  gimnasio: "#257de0",
+  cancha: "#f47230",
+  cantina: "#00b894",
+} as const;
+const COLOR_SOCIOS = { pagaron: "#257de0", activos: "#f47230" } as const;
+const COLOR_EJE = "#475569";
+const COLOR_GRILLA = "#e2e8f0";
+
+const tooltipGs = (v: unknown) => `Gs. ${formatMiles(Number(v) || 0)}`;
+// El texto de la leyenda va en gris de texto, no del color de la serie: el
+// cuadradito al lado ya identifica la serie y el naranja/aqua leen mal.
+const leyenda = (v: string) => <span style={{ color: COLOR_EJE }}>{v}</span>;
 
 /** Variación con flecha y color. `invertirColor` para egresos: subir es malo. */
 function Variacion({
@@ -143,6 +165,7 @@ export default function TableroMensualPage() {
   const [mes, setMes] = useState<number>(now.getMonth() + 1);
   const [data, setData] = useState<TableroMensualResponse | null>(null);
   const [crec, setCrec] = useState<CrecimientoResponse | null>(null);
+  const [evo, setEvo] = useState<EvolucionResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -151,12 +174,14 @@ export default function TableroMensualPage() {
     setLoading(true);
     setError(null);
     try {
-      const [tablero, crecimiento] = await Promise.all([
+      const [tablero, crecimiento, evolucion] = await Promise.all([
         getTableroMensual(anio, mes),
         getCrecimiento(anio, mes),
+        getEvolucion(anio, mes),
       ]);
       setData(tablero);
       setCrec(crecimiento);
+      setEvo(evolucion);
     } catch (e) {
       const err = e as { message?: string; error?: string };
       setError(err.error || err.message || "Error al cargar el tablero");
@@ -177,6 +202,12 @@ export default function TableroMensualPage() {
     : "";
 
   const enPerdida = (data?.resultado.monto ?? 0) < 0;
+  // En los gráficos el mes en curso lleva "*": sus cifras son parciales y sin
+  // la marca una caída a casi cero se leería como derrumbe.
+  const mesesGrafico = (evo?.meses ?? []).map((m) => ({
+    ...m,
+    etiqueta: m.enCurso ? `${m.etiqueta}*` : m.etiqueta,
+  }));
 
   return (
     <div className="space-y-5">
@@ -589,6 +620,211 @@ export default function TableroMensualPage() {
               otorgado más que de poca actividad.
             </p>
           </Card>
+
+          {/* Evolución de los últimos 12 meses */}
+          {evo && (
+            <Card>
+              <CardHeader
+                title="Evolución de los últimos 12 meses"
+                description={`Hasta ${MESES[evo.mes - 1]} ${evo.anio}. Cada mes con los mismos cálculos de este tablero, para ver la tendencia y no sólo el mes anterior.`}
+              />
+              <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <StatCard
+                  label="Ingresos de los 12 meses"
+                  value={`Gs. ${formatMiles(evo.resumen.ingresoTotal)}`}
+                  icon={BanknotesIcon}
+                  tone="brand"
+                />
+                <StatCard
+                  label="Promedio mensual"
+                  value={
+                    evo.resumen.promedioIngresoMensual === null
+                      ? "—"
+                      : `Gs. ${formatMiles(evo.resumen.promedioIngresoMensual)}`
+                  }
+                  hint="Meses cerrados con movimiento"
+                  icon={ScaleIcon}
+                />
+                <StatCard
+                  label="Mejor mes"
+                  value={evo.resumen.mejorMes ? evo.resumen.mejorMes.etiqueta : "—"}
+                  hint={
+                    evo.resumen.mejorMes
+                      ? `Gs. ${formatMiles(evo.resumen.mejorMes.ingreso)}`
+                      : undefined
+                  }
+                  icon={ArrowTrendingUpIcon}
+                  tone="success"
+                />
+              </div>
+
+              <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
+                <div>
+                  <h3 className="mb-2 text-sm font-semibold text-text">
+                    Ingresos por línea
+                  </h3>
+                  <div style={{ width: "100%", height: 280 }}>
+                    <ResponsiveContainer>
+                      <BarChart data={mesesGrafico} barCategoryGap="20%">
+                        <CartesianGrid vertical={false} stroke={COLOR_GRILLA} />
+                        <XAxis
+                          dataKey="etiqueta"
+                          tick={{ fontSize: 11, fill: COLOR_EJE }}
+                          interval={0}
+                          angle={-35}
+                          textAnchor="end"
+                          height={44}
+                        />
+                        <YAxis
+                          tick={{ fontSize: 11, fill: COLOR_EJE }}
+                          tickFormatter={(v) => formatMilesCompact(Number(v))}
+                          width={56}
+                        />
+                        <Tooltip formatter={tooltipGs} cursor={{ fill: "#f1f5f9" }} />
+                        <Legend wrapperStyle={{ fontSize: 12 }} itemSorter={null} formatter={leyenda} />
+                        <Bar
+                          dataKey="ingresos.gimnasio"
+                          name="Gimnasio"
+                          stackId="i"
+                          fill={COLOR_LINEA.gimnasio}
+                          stroke="#ffffff"
+                          strokeWidth={1}
+                        />
+                        <Bar
+                          dataKey="ingresos.cancha"
+                          name="Cancha"
+                          stackId="i"
+                          fill={COLOR_LINEA.cancha}
+                          stroke="#ffffff"
+                          strokeWidth={1}
+                        />
+                        <Bar
+                          dataKey="ingresos.cantina"
+                          name="Cantina"
+                          stackId="i"
+                          fill={COLOR_LINEA.cantina}
+                          stroke="#ffffff"
+                          strokeWidth={1}
+                          radius={[4, 4, 0, 0]}
+                        />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+
+                <div>
+                  <h3 className="mb-2 text-sm font-semibold text-text">
+                    Socios
+                  </h3>
+                  <div style={{ width: "100%", height: 280 }}>
+                    <ResponsiveContainer>
+                      <LineChart data={mesesGrafico} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
+                        <CartesianGrid vertical={false} stroke={COLOR_GRILLA} />
+                        <XAxis
+                          dataKey="etiqueta"
+                          tick={{ fontSize: 11, fill: COLOR_EJE }}
+                          interval={0}
+                          angle={-35}
+                          textAnchor="end"
+                          height={44}
+                        />
+                        <YAxis
+                          allowDecimals={false}
+                          tick={{ fontSize: 11, fill: COLOR_EJE }}
+                          width={40}
+                        />
+                        <Tooltip />
+                        <Legend wrapperStyle={{ fontSize: 12 }} itemSorter={null} formatter={leyenda} />
+                        <Line
+                          type="linear"
+                          dataKey="personasPagaron"
+                          name="Personas que pagaron"
+                          stroke={COLOR_SOCIOS.pagaron}
+                          strokeWidth={2}
+                          dot={{ r: 4 }}
+                        />
+                        <Line
+                          type="linear"
+                          dataKey="activosFin"
+                          name="Activos al cierre"
+                          stroke={COLOR_SOCIOS.activos}
+                          strokeWidth={2}
+                          dot={{ r: 4 }}
+                        />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-6 overflow-x-auto">
+                <table className="min-w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-border text-left text-xs uppercase tracking-wider text-text-muted">
+                      <th className="py-2 pr-3">Mes</th>
+                      <th className="py-2 pr-3 text-right">Gimnasio</th>
+                      <th className="py-2 pr-3 text-right">Cancha</th>
+                      <th className="py-2 pr-3 text-right">Cantina</th>
+                      <th className="py-2 pr-3 text-right">Ingresos</th>
+                      <th className="py-2 pr-3 text-right">Egresos</th>
+                      <th className="py-2 pr-3 text-right">Resultado</th>
+                      <th className="py-2 pr-3 text-right">Pagaron</th>
+                      <th className="py-2 pr-3 text-right">Activos</th>
+                      <th className="py-2 pr-3 text-right">Altas</th>
+                      <th className="py-2 pr-3 text-right">Bajas</th>
+                      <th className="py-2 text-right">Gs./persona</th>
+                    </tr>
+                  </thead>
+                  <tbody className="font-num">
+                    {[...evo.meses].reverse().map((m) => (
+                      <tr
+                        key={`${m.anio}-${m.mes}`}
+                        className="border-b border-border last:border-0"
+                      >
+                        <td className="whitespace-nowrap py-1.5 pr-3 font-sans text-text">
+                          {m.etiqueta}
+                          {m.enCurso && (
+                            <span className="ml-1 text-xs text-text-subtle">
+                              (en curso)
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-1.5 pr-3 text-right">{formatMiles(m.ingresos.gimnasio)}</td>
+                        <td className="py-1.5 pr-3 text-right">{formatMiles(m.ingresos.cancha)}</td>
+                        <td className="py-1.5 pr-3 text-right">{formatMiles(m.ingresos.cantina)}</td>
+                        <td className="py-1.5 pr-3 text-right font-semibold">{formatMiles(m.ingresos.total)}</td>
+                        <td className="py-1.5 pr-3 text-right">{formatMiles(m.egresos)}</td>
+                        <td
+                          className={`py-1.5 pr-3 text-right ${
+                            m.resultado < 0 ? "text-danger-700" : ""
+                          }`}
+                        >
+                          {formatMiles(m.resultado)}
+                        </td>
+                        <td className="py-1.5 pr-3 text-right">{m.personasPagaron}</td>
+                        <td className="py-1.5 pr-3 text-right">{m.activosFin ?? "—"}</td>
+                        <td className="py-1.5 pr-3 text-right">{m.altas}</td>
+                        <td className="py-1.5 pr-3 text-right">
+                          {m.bajas}
+                          {m.enCurso && "*"}
+                        </td>
+                        <td className="py-1.5 text-right">
+                          {m.ingresoPorPersona === null ? "—" : formatMiles(m.ingresoPorPersona)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="mt-3 border-t border-border pt-3 text-xs text-text-subtle">
+                Pagaron: personas distintas con al menos un pago en el mes (como
+                Meta de socios). Activos: socios con plan vigente el último día del
+                mes. Gs./persona: ingreso de gimnasio dividido por las personas que
+                pagaron. * Mes en curso: cifras parciales; las bajas cuentan a
+                quienes vencen este mes y todavía pueden renovar, y los activos se miden al cerrar el mes.
+              </p>
+            </Card>
+          )}
         </>
       )}
     </div>

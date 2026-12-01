@@ -139,3 +139,58 @@ export const getCrecimiento = async (
     );
   }
 };
+
+/**
+ * Evolución de los últimos 12 meses (terminando en el mes pedido). Cada mes
+ * usa los mismos cálculos que el Tablero y Crecimiento de ese mes. Ver
+ * api/utils/evolucion.js.
+ */
+export interface EvolucionMes {
+  anio: number;
+  mes: number;
+  etiqueta: string;
+  enCurso: boolean;
+  ingresos: { gimnasio: number; cancha: number; cantina: number; total: number };
+  egresos: number;
+  resultado: number;
+  personasPagaron: number;
+  /** Socios con plan vigente el último día del mes; null en el mes en curso. */
+  activosFin: number | null;
+  altas: number;
+  bajas: number;
+  /** Ingreso de gimnasio / personas que pagaron; null sin personas. */
+  ingresoPorPersona: number | null;
+}
+
+export interface EvolucionResponse {
+  anio: number;
+  mes: number;
+  meses: EvolucionMes[];
+  resumen: {
+    ingresoTotal: number;
+    egresoTotal: number;
+    resultadoTotal: number;
+    mesesConDatos: number;
+    promedioIngresoMensual: number | null;
+    mejorMes: { etiqueta: string; ingreso: number } | null;
+  };
+}
+
+export const getEvolucion = async (
+  anio: number,
+  mes: number
+): Promise<EvolucionResponse> => {
+  try {
+    const response = await api.get("/tablero/evolucion", {
+      params: { anio, mes },
+    });
+    return response.data;
+  } catch (error) {
+    const axiosError = error as AxiosError<{ message?: string; error?: string }>;
+    throw (
+      axiosError.response?.data || {
+        message: "Error al obtener la evolución de los últimos 12 meses",
+      }
+    );
+  }
+};

@@ -3,6 +3,40 @@ const { escapeLike } = require("../utils/sql");
 const { sqlDiaOperativoPago } = require("../utils/diaOperativo");
 
 const Pago = {
+  /**
+   * Personas distintas que pagaron en [desde, hasta) — fechas 'YYYY-MM-DD' —
+   * agrupadas por el día de su PRIMER pago del rango. Cada cliente aparece
+   * una sola vez. Cuenta por día de trabajo (sqlDiaOperativoPago) y no cuenta
+   * pagos de suscripciones anuladas (estado 'C').
+   *
+   * Es la definición de "socios del mes" del reporte Meta de socios y de la
+   * Evolución del Tablero: sumar `personas` da el total del rango.
+   *
+   * @returns {Promise<Array<{ dia: string, personas: number }>>}
+   */
+  personasQuePagaronPorDia: (desde, hasta, horaCorte) => {
+    const diaPago = sqlDiaOperativoPago("p", horaCorte);
+    return new Promise((resolve, reject) => {
+      db.query(
+        `SELECT primer_pago::text AS dia, COUNT(*)::int AS personas
+           FROM (
+             SELECT ClienteId, MIN(dia_pago) AS primer_pago
+               FROM (
+                 SELECT s.ClienteId, ${diaPago} AS dia_pago
+                   FROM pago p
+                   JOIN suscripcion s ON s.SuscripcionId = p.SuscripcionId
+                  WHERE s.SuscripcionEstado <> 'C'
+               ) pagos
+              WHERE dia_pago >= ? AND dia_pago < ?
+              GROUP BY ClienteId
+           ) t
+          GROUP BY primer_pago`,
+        [desde, hasta],
+        (err, rows) => (err ? reject(err) : resolve(rows))
+      );
+    });
+  },
+
   getAll: () => {
     return new Promise((resolve, reject) => {
       db.query("SELECT * FROM pago", (err, results) => {

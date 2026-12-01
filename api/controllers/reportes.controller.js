@@ -9,6 +9,7 @@ const Configuracion = require("../models/configuracion.model");
 const CanchaReserva = require("../models/canchaReserva.model");
 const { CanchaTarifa, siglaDia } = require("../models/canchaTarifa.model");
 const Suscripcion = require("../models/suscripcion.model");
+const Pago = require("../models/pago.model");
 const { toLocalISODate, addDaysLocal } = require("../utils/dateUtils");
 const { SQL_DESDE_CON_APERTURAS } = require("../utils/turnoCaja");
 const { sendError } = require("../utils/errors");
@@ -285,28 +286,16 @@ exports.gimnasioMetaSocios = async (req, res) => {
 
     const meta = await Configuracion.getNumero("META_SOCIOS_MENSUAL", 200);
     const { desde, hasta } = rangoMes(anio, mes);
-    const diaPago = sqlDiaOperativoPago("p", await obtenerHoraCorte());
-
-    const filas = await new Promise((resolve, reject) => {
-      db.query(
-        `SELECT EXTRACT(DAY FROM primer_pago)::int AS dia,
-                COUNT(*)::int AS personas
-           FROM (
-             SELECT ClienteId, MIN(dia_pago) AS primer_pago
-               FROM (
-                 SELECT s.ClienteId, ${diaPago} AS dia_pago
-                   FROM pago p
-                   JOIN suscripcion s ON s.SuscripcionId = p.SuscripcionId
-                  WHERE s.SuscripcionEstado <> 'C'
-               ) pagos
-              WHERE dia_pago >= ? AND dia_pago < ?
-              GROUP BY ClienteId
-           ) t
-          GROUP BY dia`,
-        [desde, hasta],
-        (err, rows) => (err ? reject(err) : resolve(rows))
-      );
-    });
+    const porDia = await Pago.personasQuePagaronPorDia(
+      desde,
+      hasta,
+      await obtenerHoraCorte()
+    );
+    // 'YYYY-MM-DD' → día del mes, que es lo que agrupa por semana.
+    const filas = porDia.map((f) => ({
+      dia: Number(String(f.dia).slice(8, 10)),
+      personas: f.personas,
+    }));
 
     res.json(
       armarMetaSocios({

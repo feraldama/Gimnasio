@@ -19,5 +19,10 @@ router.get(
   requirePerm("TABLEROMENSUAL", "leer"),
   ctrl.crecimientoSocios
 );
+router.get(
+  "/evolucion",
+  requirePerm("TABLEROMENSUAL", "leer"),
+  ctrl.evolucionMensual
+);
 
 module.exports = router;
