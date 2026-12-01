@@ -4,9 +4,10 @@
 // Lo registrado antes de la hora de corte (DIA_OPERATIVO_HORA_CORTE) cuenta
 // para el día anterior, así una noche no queda partida en dos días.
 //
-// Sólo aplica a columnas TIMESTAMP (venta, compra, registrodiariocaja). Las
-// columnas DATE (pago.PagoFecha, ventacreditopago) no tienen hora y siguen
-// por día calendario.
+// Aplica a columnas TIMESTAMP (venta, compra, registrodiariocaja). Las
+// columnas DATE no tienen hora y siguen por día calendario, salvo
+// pago.PagoFecha, que toma la hora del movimiento de caja del cobro
+// (sqlDiaOperativoPago).
 //
 // La misma regla, del lado del cliente, está en client/src/utils/cierreCaja.ts
 // (diaOperativoStr).

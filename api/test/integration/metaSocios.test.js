@@ -166,6 +166,46 @@ describe(
       assert.equal(r.estado, meta > 1 ? "en_curso" : "cumplida");
     });
 
+    test("un cobro de madrugada cuenta en el día de trabajo anterior", async () => {
+      // pago.PagoFecha es DATE; la hora sale del movimiento de caja del cobro
+      // (registrodiariocaja.PagoId), igual que en el Tablero mensual.
+      const { obtenerHoraCorte } = require("../../utils/diaOperativo");
+      const corte = await obtenerHoraCorte();
+      const u = await q("SELECT UsuarioId FROM usuario LIMIT 1");
+      const g = await q("SELECT TipoGastoGrupoId FROM tipogastogrupo LIMIT 1");
+      const caja = await q(
+        `INSERT INTO caja (CajaDescripcion, CajaMonto) VALUES ('TEST-META', 0)`
+      );
+      try {
+        const c = await nuevoCliente("madrugada");
+        const s = await suscribir(c, `${ANIO}-03-08`, `${ANIO}-04-07`);
+        const p = await pagar(s, `${ANIO}-03-08`);
+        await q(
+          `INSERT INTO registrodiariocaja (CajaId, RegistroDiarioCajaFecha, TipoGastoId,
+              TipoGastoGrupoId, RegistroDiarioCajaDetalle, RegistroDiarioCajaMonto,
+              UsuarioId, PagoId)
+           VALUES (?, ?, 2, ?, 'TEST-META', 100000, ?, ?)`,
+          [
+            caja.insertId,
+            `${ANIO}-03-08 01:30:00.5`,
+            g[0].TipoGastoGrupoId,
+            u[0].UsuarioId,
+            p.insertId,
+          ]
+        );
+        const r = await pedir(3);
+        // Con corte (>1 h) el cobro de las 01:30 del día 8 es del día 7: S1.
+        const esperado = corte > 1 ? [1, 0, 0, 0] : [0, 1, 0, 0];
+        assert.deepEqual(
+          r.data.map((x) => x.personas),
+          esperado
+        );
+      } finally {
+        await q("DELETE FROM registrodiariocaja WHERE CajaId = ?", [caja.insertId]);
+        await q("DELETE FROM caja WHERE CajaId = ?", [caja.insertId]);
+      }
+    });
+
     test("mes inválido responde 400", async () => {
       await assert.rejects(pedir(13), /respondió 400/);
     });

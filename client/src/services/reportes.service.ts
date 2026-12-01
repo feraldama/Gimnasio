@@ -394,3 +394,88 @@ export const getResumenLocal = async (
     };
   }
 };
+
+// ---------- Reportes de gerencia (sección Gimnasio de Reportes) ----------
+async function getGerencia<T>(
+  path: string,
+  params: Record<string, string | number>,
+  mensaje: string
+): Promise<T> {
+  try {
+    const r = await api.get(path, { params });
+    return r.data as T;
+  } catch (e) {
+    const ax = e as AxiosError<{ error?: string; message?: string }>;
+    const data = ax.response?.data;
+    throw { message: data?.error || data?.message || mensaje };
+  }
+}
+
+// Socios cuya última cobertura venció hace entre diasDesde y diasHasta días
+// y no renovaron. Definiciones en api/utils/sociosRecuperar.js.
+export interface SocioRecuperarRow {
+  clienteId: number;
+  nombre: string;
+  apellido: string;
+  telefono: string;
+  planNombre: string;
+  fechaVencimiento: string;
+  diasSinPlan: number;
+  suscripciones: number;
+  totalPagado: number;
+}
+
+export interface SociosRecuperarResponse {
+  fecha: string;
+  diasDesde: number;
+  diasHasta: number;
+  data: SocioRecuperarRow[];
+  resumen: {
+    total: number;
+    conTelefono: number;
+    porPlan: { planNombre: string; cantidad: number }[];
+  };
+}
+
+export const getSociosRecuperar = (diasDesde: number, diasHasta: number) =>
+  getGerencia<SociosRecuperarResponse>(
+    "/reportes/gimnasio/socios-recuperar",
+    { diasDesde, diasHasta },
+    "Error al obtener socios para recuperar"
+  );
+
+// Ingreso cobrado por plan en un período. El total cierra contra la línea
+// Gimnasio del Tablero mensual. Definiciones en api/utils/ingresosPorPlan.js.
+export interface IngresoPorPlanRow {
+  planId: number;
+  planNombre: string;
+  planPrecio: number;
+  planActivo: boolean;
+  suscripciones: number;
+  personas: number;
+  ingreso: number;
+  vigentes: number;
+  participacionPct: number;
+  promedioPorPersona: number | null;
+}
+
+export interface IngresosPorPlanResponse {
+  fechaDesde: string;
+  fechaHasta: string;
+  planes: IngresoPorPlanRow[];
+  planesSinVentas: string[];
+  totales: {
+    ingreso: number;
+    suscripciones: number;
+    vigentes: number;
+    personas: number;
+    promedioPorPersona: number | null;
+  };
+}
+
+export const getIngresosPorPlan = (fechaDesde: string, fechaHasta: string) =>
+  getGerencia<IngresosPorPlanResponse>(
+    "/reportes/gimnasio/ingresos-por-plan",
+    { fechaDesde, fechaHasta },
+    "Error al obtener ingresos por plan"
+  );

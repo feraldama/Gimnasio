@@ -32,7 +32,11 @@ import {
 } from "../../utils/cajaOrigen";
 import { getSuscripcionesProximasAVencer } from "../../services/suscripciones.service";
 import { getReporteCobranza } from "../../services/pagos.service";
-import { getResumenLocal } from "../../services/reportes.service";
+import {
+  getResumenLocal,
+  getSociosRecuperar,
+  getIngresosPorPlan,
+} from "../../services/reportes.service";
 import { generarPDFResumenLocal } from "../../utils/pdfResumenLocal";
 import {
   getRankingAsistencia,
@@ -272,6 +276,16 @@ const ReportesPage: React.FC = () => {
   });
   const [fechaHastaRank, setFechaHastaRank] = useState(() => getHoyISO());
   const [limitRank, setLimitRank] = useState(20);
+
+  // Socios para recuperar (vencidos sin renovar)
+  const [diasDesdeRecuperar, setDiasDesdeRecuperar] = useState(1);
+  const [diasHastaRecuperar, setDiasHastaRecuperar] = useState(60);
+
+  // Ingresos por plan
+  const [fechaDesdePlan, setFechaDesdePlan] = useState(
+    () => `${todayLocalISO().slice(0, 8)}01`,
+  );
+  const [fechaHastaPlan, setFechaHastaPlan] = useState(() => todayLocalISO());
 
   // Resumen por local (Gimnasio / Salón / total general)
   const [fechaDesdeLocal, setFechaDesdeLocal] = useState(() => {
@@ -1306,6 +1320,230 @@ const ReportesPage: React.FC = () => {
     }
   };
 
+  // Abre el PDF en una pestaña nueva y además lo descarga, como el resto de
+  // los reportes de esta pantalla.
+  const entregarPDF = (
+    doc: { save: (n: string) => void; output: (t: "blob") => Blob },
+    nombre: string,
+  ) => {
+    doc.save(nombre);
+    const url = URL.createObjectURL(doc.output("blob"));
+    window.open(url, "_blank");
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  };
+
+  const handleGenerarReporteSociosRecuperar = async () => {
+    if (diasDesdeRecuperar > diasHastaRecuperar) {
+      setError("El mínimo de días no puede ser mayor que el máximo");
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const r = await getSociosRecuperar(diasDesdeRecuperar, diasHastaRecuperar);
+      const { jsPDF, autoTable } = await loadPdf();
+      const doc = new jsPDF();
+      doc.setFontSize(16);
+      doc.text("Socios para recuperar", 14, 18);
+      doc.setFontSize(10);
+      doc.text(
+        `Vencidos hace ${r.diasDesde} a ${r.diasHasta} días, sin plan vigente ni renovado — Generado: ${formatearFecha(r.fecha)}`,
+        14,
+        25,
+      );
+
+      autoTable(doc, {
+        head: [
+          [
+            "#",
+            "Cliente",
+            "Teléfono",
+            "Último plan",
+            "Venció",
+            "Días sin plan",
+            "Suscr.",
+            "Total pagado",
+          ],
+        ],
+        body: r.data.map((f, i) => [
+          String(i + 1),
+          `${f.nombre} ${f.apellido}`.trim(),
+          f.telefono || "-",
+          f.planNombre,
+          formatearFecha(f.fechaVencimiento),
+          String(f.diasSinPlan),
+          String(f.suscripciones),
+          formatMiles(f.totalPagado),
+        ]),
+        startY: 32,
+        theme: "grid",
+        headStyles: { fillColor: [217, 119, 6], fontSize: 8 },
+        styles: { fontSize: 8 },
+        margin: { left: 10, right: 10 },
+        columnStyles: {
+          0: { cellWidth: 8, halign: "right" },
+          5: { halign: "right" },
+          6: { halign: "right" },
+          7: { halign: "right" },
+        },
+      });
+
+      let y =
+        (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable
+          .finalY + 10;
+      doc.setFontSize(11);
+      doc.text("RESUMEN", 14, y);
+      y += 6;
+      doc.setFontSize(10);
+      doc.text(
+        `Total: ${r.resumen.total}  |  Con teléfono: ${r.resumen.conTelefono}  |  Sin teléfono: ${r.resumen.total - r.resumen.conTelefono}`,
+        14,
+        y,
+      );
+      if (r.resumen.porPlan.length > 0) {
+        y += 6;
+        doc.text(
+          `Por último plan: ${r.resumen.porPlan.map((p) => `${p.planNombre} ${p.cantidad}`).join("  |  ")}`,
+          14,
+          y,
+          { maxWidth: 182 },
+        );
+      }
+      y += 8;
+      doc.setFontSize(8);
+      doc.text(
+        "Suscr. = cantidad de suscripciones que tuvo. Quien ya renovaba varias veces suele ser más fácil de recuperar.",
+        14,
+        y,
+        { maxWidth: 182 },
+      );
+
+      entregarPDF(
+        doc,
+        `socios_para_recuperar_${r.diasDesde}-${r.diasHasta}d_${r.fecha}.pdf`,
+      );
+      setReporteActivo(null);
+    } catch (err) {
+      const e = err as { message?: string };
+      setError(e?.message || "Error al generar socios para recuperar");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleGenerarReporteIngresosPlan = async () => {
+    if (!fechaDesdePlan || !fechaHastaPlan) {
+      setError("Debes seleccionar ambas fechas");
+      return;
+    }
+    if (fechaDesdePlan > fechaHastaPlan) {
+      setError("La fecha desde no puede ser mayor que la fecha hasta");
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const r = await getIngresosPorPlan(fechaDesdePlan, fechaHastaPlan);
+      const { jsPDF, autoTable } = await loadPdf();
+      const doc = new jsPDF();
+      doc.setFontSize(16);
+      doc.text("Ingresos por plan", 14, 18);
+      doc.setFontSize(10);
+      doc.text(
+        `Período: ${formatearFecha(r.fechaDesde)} al ${formatearFecha(r.fechaHasta)} — cobrado en el período`,
+        14,
+        25,
+      );
+
+      const t = r.totales;
+      autoTable(doc, {
+        head: [
+          [
+            "Plan",
+            "Precio lista",
+            "Ingreso",
+            "% del total",
+            "Suscr.",
+            "Personas",
+            "Prom./persona",
+            "Vigentes",
+          ],
+        ],
+        body: r.planes.map((p) => [
+          p.planActivo ? p.planNombre : `${p.planNombre} (inactivo)`,
+          formatMiles(p.planPrecio),
+          formatMiles(p.ingreso),
+          `${p.participacionPct.toFixed(1)}%`,
+          String(p.suscripciones),
+          String(p.personas),
+          p.promedioPorPersona === null ? "-" : formatMiles(p.promedioPorPersona),
+          String(p.vigentes),
+        ]),
+        // columnStyles no se aplica al pie: la alineación va por celda.
+        foot: [
+          [
+            "TOTAL",
+            "",
+            formatMiles(t.ingreso),
+            t.ingreso > 0 ? "100%" : "-",
+            String(t.suscripciones),
+            String(t.personas),
+            t.promedioPorPersona === null ? "-" : formatMiles(t.promedioPorPersona),
+            String(t.vigentes),
+          ].map((content, i) => ({
+            content,
+            styles: { halign: i === 0 ? ("left" as const) : ("right" as const) },
+          })),
+        ],
+        startY: 32,
+        theme: "grid",
+        headStyles: { fillColor: [5, 150, 105], fontSize: 8 },
+        footStyles: { fillColor: [226, 232, 240], textColor: 20, fontSize: 8 },
+        styles: { fontSize: 8 },
+        margin: { left: 10, right: 10 },
+        columnStyles: {
+          1: { halign: "right" },
+          2: { halign: "right" },
+          3: { halign: "right" },
+          4: { halign: "right" },
+          5: { halign: "right" },
+          6: { halign: "right" },
+          7: { halign: "right" },
+        },
+      });
+
+      let y =
+        (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable
+          .finalY + 10;
+      doc.setFontSize(11);
+      if (r.planesSinVentas.length > 0) {
+        doc.text("PLANES ACTIVOS SIN VENTAS EN EL PERÍODO", 14, y);
+        y += 6;
+        doc.setFontSize(10);
+        doc.text(r.planesSinVentas.join(", "), 14, y, { maxWidth: 182 });
+        y += 8;
+      }
+      doc.setFontSize(8);
+      doc.text(
+        [
+          "Ingreso: pagos cobrados en el período (cierra con la línea Gimnasio del Tablero mensual).",
+          "Personas: clientes distintos que pagaron ese plan; el total no repite a quien pagó dos planes.",
+          `Vigentes: clientes con ese plan cubriendo el ${formatearFecha(r.fechaHasta)}.`,
+        ],
+        14,
+        y,
+      );
+
+      entregarPDF(doc, `ingresos_por_plan_${r.fechaDesde}_${r.fechaHasta}.pdf`);
+      setReporteActivo(null);
+    } catch (err) {
+      const e = err as { message?: string };
+      setError(e?.message || "Error al generar ingresos por plan");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleGenerarReporteCobranza = async () => {
     if (!fechaDesdeCobranza || !fechaHastaCobranza) {
       setError("Debes seleccionar ambas fechas");
@@ -1938,9 +2176,29 @@ const ReportesPage: React.FC = () => {
             <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
               Gimnasio
             </h2>
-            <span className="text-xs text-slate-400">3 reportes</span>
+            <span className="text-xs text-slate-400">5 reportes</span>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {renderCard(
+              "Socios para recuperar",
+              "Socios que vencieron y no renovaron, con teléfono y último plan, para llamarlos.",
+              "📞",
+              "border-amber-300",
+              () => {
+                setError(null);
+                setReporteActivo("recuperar");
+              },
+            )}
+            {renderCard(
+              "Ingresos por plan",
+              "Cuánto cobró cada plan en el período, su % del total, personas y vigentes.",
+              "💰",
+              "border-emerald-300",
+              () => {
+                setError(null);
+                setReporteActivo("ingresosplan");
+              },
+            )}
             {renderCard(
               "Suscripciones próximas a vencer",
               "Clientes con suscripción que vence en los próximos N días, con estado de pago.",
@@ -2404,6 +2662,8 @@ const ReportesPage: React.FC = () => {
                 id="reporte-modal-title"
                 className="text-lg font-semibold text-slate-900"
               >
+                {reporteActivo === "recuperar" && "Socios para recuperar"}
+                {reporteActivo === "ingresosplan" && "Ingresos por plan"}
                 {reporteActivo === "proximas" && "Suscripciones próximas a vencer"}
                 {reporteActivo === "cobranza" && "Cobranza por período"}
                 {reporteActivo === "ranking" && "Ranking de asistencia"}
@@ -2421,6 +2681,97 @@ const ReportesPage: React.FC = () => {
                 ×
               </button>
             </div>
+
+            {reporteActivo === "recuperar" && (
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">
+                    Vencidos hace
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min={0}
+                      max={365}
+                      value={diasDesdeRecuperar}
+                      onChange={(e) =>
+                        setDiasDesdeRecuperar(
+                          Math.min(365, Math.max(0, parseInt(e.target.value, 10) || 0)),
+                        )
+                      }
+                      aria-label="Mínimo de días vencido"
+                      className="w-20 px-3 py-1.5 border border-slate-300 rounded-md text-sm"
+                      disabled={loading}
+                    />
+                    <span className="text-sm text-slate-600">a</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={365}
+                      value={diasHastaRecuperar}
+                      onChange={(e) =>
+                        setDiasHastaRecuperar(
+                          Math.min(365, Math.max(0, parseInt(e.target.value, 10) || 0)),
+                        )
+                      }
+                      aria-label="Máximo de días vencido"
+                      className="w-20 px-3 py-1.5 border border-slate-300 rounded-md text-sm"
+                      disabled={loading}
+                    />
+                    <span className="text-sm text-slate-600">días</span>
+                  </div>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Solo quienes no tienen otro plan vigente ni renovado. Los más
+                    recientes primero.
+                  </p>
+                </div>
+                <button
+                  onClick={handleGenerarReporteSociosRecuperar}
+                  disabled={loading}
+                  className="w-full bg-amber-600 hover:bg-amber-700 text-white font-semibold py-2 rounded-md shadow-sm transition disabled:opacity-50"
+                >
+                  {loading ? "Generando…" : "Generar PDF"}
+                </button>
+              </div>
+            )}
+
+            {reporteActivo === "ingresosplan" && (
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-sm font-medium text-slate-700 mb-1">
+                      Desde
+                    </label>
+                    <input
+                      type="date"
+                      value={fechaDesdePlan}
+                      onChange={(e) => setFechaDesdePlan(e.target.value)}
+                      className="w-full px-3 py-1.5 border border-slate-300 rounded-md text-sm"
+                      disabled={loading}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-slate-700 mb-1">
+                      Hasta
+                    </label>
+                    <input
+                      type="date"
+                      value={fechaHastaPlan}
+                      onChange={(e) => setFechaHastaPlan(e.target.value)}
+                      className="w-full px-3 py-1.5 border border-slate-300 rounded-md text-sm"
+                      disabled={loading}
+                    />
+                  </div>
+                </div>
+                <button
+                  onClick={handleGenerarReporteIngresosPlan}
+                  disabled={loading}
+                  className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2 rounded-md shadow-sm transition disabled:opacity-50"
+                >
+                  {loading ? "Generando…" : "Generar PDF"}
+                </button>
+              </div>
+            )}
 
             {reporteActivo === "proximas" && (
               <div className="space-y-4">

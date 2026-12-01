@@ -18,6 +18,11 @@ const {
   armarMetaSocios,
 } = require("../utils/metaSocios");
 const {
+  parseRangoDias,
+  resumirSociosRecuperar,
+} = require("../utils/sociosRecuperar");
+const { armarIngresosPorPlan } = require("../utils/ingresosPorPlan");
+const {
   obtenerHoraCorte,
   sqlDiaOperativo,
   sqlDiaOperativoPago,
@@ -280,18 +285,22 @@ exports.gimnasioMetaSocios = async (req, res) => {
 
     const meta = await Configuracion.getNumero("META_SOCIOS_MENSUAL", 200);
     const { desde, hasta } = rangoMes(anio, mes);
+    const diaPago = sqlDiaOperativoPago("p", await obtenerHoraCorte());
 
     const filas = await new Promise((resolve, reject) => {
       db.query(
         `SELECT EXTRACT(DAY FROM primer_pago)::int AS dia,
                 COUNT(*)::int AS personas
            FROM (
-             SELECT s.ClienteId, MIN(p.PagoFecha) AS primer_pago
-               FROM pago p
-               JOIN suscripcion s ON s.SuscripcionId = p.SuscripcionId
-              WHERE p.PagoFecha >= ? AND p.PagoFecha < ?
-                AND s.SuscripcionEstado <> 'C'
-              GROUP BY s.ClienteId
+             SELECT ClienteId, MIN(dia_pago) AS primer_pago
+               FROM (
+                 SELECT s.ClienteId, ${diaPago} AS dia_pago
+                   FROM pago p
+                   JOIN suscripcion s ON s.SuscripcionId = p.SuscripcionId
+                  WHERE s.SuscripcionEstado <> 'C'
+               ) pagos
+              WHERE dia_pago >= ? AND dia_pago < ?
+              GROUP BY ClienteId
            ) t
           GROUP BY dia`,
         [desde, hasta],
@@ -308,6 +317,162 @@ exports.gimnasioMetaSocios = async (req, res) => {
         filas,
       })
     );
+  } catch (e) {
+    sendError(res, e, 500);
+  }
+};
+
+const consultar = (sql, params) =>
+  new Promise((resolve, reject) => {
+    db.query(sql, params, (err, rows) => (err ? reject(err) : resolve(rows)));
+  });
+
+// ============================================================
+// GIMNASIO - Socios para recuperar (gerencia)
+// ============================================================
+// Clientes cuya última cobertura venció hace entre diasDesde y diasHasta
+// días, sin plan vigente ni futuro. Definiciones en utils/sociosRecuperar.js.
+exports.gimnasioSociosRecuperar = async (req, res) => {
+  try {
+    const rango = parseRangoDias(req.query);
+    if (rango.error) return res.status(400).json({ error: rango.error });
+    const { diasDesde, diasHasta } = rango;
+    const hoy = toLocalISODate(new Date());
+
+    const filas = await consultar(
+      `WITH ultima AS (
+         SELECT DISTINCT ON (s.ClienteId)
+                s.ClienteId, s.SuscripcionFechaFin AS fin, p.PlanNombre AS plan_nombre
+           FROM suscripcion s
+           JOIN plan p ON p.PlanId = s.PlanId
+          WHERE s.SuscripcionEstado <> 'C'
+          ORDER BY s.ClienteId, s.SuscripcionFechaFin DESC, s.SuscripcionId DESC
+       )
+       SELECT u.ClienteId AS cliente_id,
+              c.ClienteNombre AS nombre,
+              c.ClienteApellido AS apellido,
+              c.ClienteTelefono AS telefono,
+              u.plan_nombre,
+              u.fin::text AS fecha_vencimiento,
+              (?::date - u.fin)::int AS dias_sin_plan,
+              h.suscripciones,
+              h.total_pagado
+         FROM ultima u
+         JOIN clientes c ON c.ClienteId = u.ClienteId
+         JOIN LATERAL (
+           SELECT COUNT(*)::int AS suscripciones,
+                  COALESCE(SUM((SELECT COALESCE(SUM(pg.PagoMonto), 0)
+                                  FROM pago pg
+                                 WHERE pg.SuscripcionId = s2.SuscripcionId)), 0)::bigint
+                    AS total_pagado
+             FROM suscripcion s2
+            WHERE s2.ClienteId = u.ClienteId
+              AND s2.SuscripcionEstado <> 'C'
+         ) h ON true
+        WHERE (?::date - u.fin) BETWEEN ? AND ?
+        ORDER BY u.fin DESC, c.ClienteNombre, c.ClienteApellido`,
+      [hoy, hoy, diasDesde, diasHasta]
+    );
+
+    const data = filas.map((f) => ({
+      clienteId: Number(f.cliente_id),
+      nombre: f.nombre || "",
+      apellido: f.apellido || "",
+      telefono: f.telefono || "",
+      planNombre: f.plan_nombre,
+      fechaVencimiento: f.fecha_vencimiento,
+      diasSinPlan: Number(f.dias_sin_plan),
+      suscripciones: Number(f.suscripciones),
+      totalPagado: Number(f.total_pagado),
+    }));
+
+    res.json({
+      fecha: hoy,
+      diasDesde,
+      diasHasta,
+      data,
+      resumen: resumirSociosRecuperar(data),
+    });
+  } catch (e) {
+    sendError(res, e, 500);
+  }
+};
+
+// ============================================================
+// GIMNASIO - Ingresos por plan (gerencia)
+// ============================================================
+// Ingreso cobrado, suscripciones, personas y vigentes por plan en un rango
+// de fechas. El total cierra contra la línea Gimnasio del Tablero mensual
+// (mismo día de trabajo). Definiciones en utils/ingresosPorPlan.js.
+exports.gimnasioIngresosPorPlan = async (req, res) => {
+  try {
+    const rango = parseRangoFechas(req);
+    if (rango.error) return res.status(400).json({ error: rango.error });
+    const { desde, hasta } = rango;
+    const diaPago = sqlDiaOperativoPago("pg0", await obtenerHoraCorte());
+
+    // Pagos del período con su plan y cliente. Se arma una vez y se usa para
+    // el detalle por plan y para el total de personas distintas.
+    const pagosDelPeriodo = `
+      SELECT s.PlanId AS plan_id, s.SuscripcionId AS suscripcion_id,
+             s.ClienteId AS cliente_id, pg0.PagoMonto AS monto
+        FROM pago pg0
+        JOIN suscripcion s ON s.SuscripcionId = pg0.SuscripcionId
+       WHERE ${diaPago} BETWEEN ?::date AND ?::date`;
+
+    const [filas, [tot]] = await Promise.all([
+      consultar(
+        `WITH pp AS (${pagosDelPeriodo}),
+         por_plan AS (
+           SELECT plan_id,
+                  COUNT(DISTINCT suscripcion_id)::int AS suscripciones,
+                  COUNT(DISTINCT cliente_id)::int AS personas,
+                  SUM(monto)::bigint AS ingreso
+             FROM pp GROUP BY plan_id
+         ),
+         vig AS (
+           SELECT PlanId AS plan_id, COUNT(DISTINCT ClienteId)::int AS vigentes
+             FROM suscripcion
+            WHERE SuscripcionEstado <> 'C'
+              AND ?::date BETWEEN SuscripcionFechaInicio AND SuscripcionFechaFin
+            GROUP BY PlanId
+         )
+         SELECT pl.PlanId AS plan_id, pl.PlanNombre AS plan_nombre,
+                pl.PlanPrecio AS plan_precio, pl.PlanActivo AS plan_activo,
+                COALESCE(pp.suscripciones, 0) AS suscripciones,
+                COALESCE(pp.personas, 0) AS personas,
+                COALESCE(pp.ingreso, 0)::bigint AS ingreso,
+                COALESCE(v.vigentes, 0) AS vigentes
+           FROM plan pl
+           LEFT JOIN por_plan pp ON pp.plan_id = pl.PlanId
+           LEFT JOIN vig v ON v.plan_id = pl.PlanId
+          WHERE pl.PlanActivo = 1 OR pp.plan_id IS NOT NULL`,
+        [desde, hasta, hasta]
+      ),
+      consultar(
+        `SELECT COUNT(DISTINCT cliente_id)::int AS personas
+           FROM (${pagosDelPeriodo}) pp`,
+        [desde, hasta]
+      ),
+    ]);
+
+    res.json({
+      fechaDesde: desde,
+      fechaHasta: hasta,
+      ...armarIngresosPorPlan({
+        filas: filas.map((f) => ({
+          planId: f.plan_id,
+          planNombre: f.plan_nombre,
+          planPrecio: f.plan_precio,
+          planActivo: Number(f.plan_activo) === 1,
+          suscripciones: f.suscripciones,
+          personas: f.personas,
+          ingreso: f.ingreso,
+          vigentes: f.vigentes,
+        })),
+        personasTotal: tot ? tot.personas : 0,
+      }),
+    });
   } catch (e) {
     sendError(res, e, 500);
   }

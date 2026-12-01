@@ -45,6 +45,17 @@ router.get(
   requireAnyPerm(LECTORES_REPORTE_GRAFICO, "leer"),
   ctrl.cantinaDiario
 );
+// Reportes de gerencia de la sección Gimnasio de la pantalla de Reportes.
+router.get(
+  "/gimnasio/socios-recuperar",
+  requireAnyPerm(["REPORTES"], "leer"),
+  ctrl.gimnasioSociosRecuperar
+);
+router.get(
+  "/gimnasio/ingresos-por-plan",
+  requireAnyPerm(["REPORTES"], "leer"),
+  ctrl.gimnasioIngresosPorPlan
+);
 // Reporte consolidado "Resumen por local" de la pantalla de Reportes.
 router.get(
   "/resumen-local",

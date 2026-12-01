@@ -13,8 +13,9 @@
 //                     fijos que el reporte de ocupación (1-7, 8-14, 15-21,
 //                     22-fin). Así el acumulado de S4 es el total del mes.
 //
-// pago.PagoFecha es DATE, así que va por día calendario (no aplica la hora
-// de corte del día operativo, ver utils/diaOperativo.js).
+// El día de cada pago es su día de trabajo (sqlDiaOperativoPago en
+// utils/diaOperativo.js), igual que en el Tablero mensual: un cobro de
+// madrugada antes de la hora de corte cuenta para el día anterior.
 
 /** Día 1-31 → semana 1..4. Del 22 a fin de mes es siempre la S4. */
 function semanaDelMes(dia) {
