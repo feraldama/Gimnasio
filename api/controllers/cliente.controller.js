@@ -1,6 +1,8 @@
 const Cliente = require("../models/cliente.model");
 const db = require("../config/db");
 const { sendError, mensajeConflictoUnico } = require("../utils/errors");
+const { datosDeSocio } = require("../utils/datosCliente");
+const { toLocalISODate } = require("../utils/dateUtils");
 
 function extractClienteFilters(query) {
   const allowedTipos = ["MI", "MA"];
@@ -106,12 +108,12 @@ exports.createCliente = async (req, res) => {
         message: `El campo ClienteNombre es requerido`,
       });
     }
-    // Normalizar ClienteFechaNacimiento: vacío/undefined -> null (DATE acepta null si la columna lo permite)
-    const fechaNac = req.body.ClienteFechaNacimiento;
-    const ClienteFechaNacimiento =
-      fechaNac && String(fechaNac).trim() !== ""
-        ? String(fechaNac).trim()
-        : null;
+    // Sexo y fecha de nacimiento: opcionales, pero si vienen tienen que ser
+    // válidos (utils/datosCliente.js).
+    const socio = datosDeSocio(req.body, toLocalISODate(new Date()));
+    if (socio.error) {
+      return res.status(400).json({ success: false, message: socio.error });
+    }
     // Crear el nuevo cliente
     const nuevoCliente = await Cliente.create({
       ClienteRUC: req.body.ClienteRUC || "",
@@ -120,7 +122,7 @@ exports.createCliente = async (req, res) => {
       ClienteDireccion: req.body.ClienteDireccion || null,
       ClienteTelefono: req.body.ClienteTelefono || null,
       ClienteTipo: req.body.ClienteTipo,
-      ClienteFechaNacimiento,
+      ...socio.datos,
       UsuarioId: req.body.UsuarioId ? String(req.body.UsuarioId).trim() : "",
     });
     res.status(201).json({
@@ -157,7 +159,25 @@ exports.updateCliente = async (req, res) => {
         message: "ClienteNombre es un campo requerido",
       });
     }
-    const updatedCliente = await Cliente.update(id, clienteData);
+    const actual = await Cliente.getById(id);
+    if (!actual) {
+      return res.status(404).json({
+        success: false,
+        message: "Cliente no encontrado",
+      });
+    }
+    const socio = datosDeSocio(clienteData, toLocalISODate(new Date()), actual);
+    if (socio.error) {
+      return res.status(400).json({ success: false, message: socio.error });
+    }
+    // Sexo y fecha sólo como los dejó datosDeSocio (validados, o fuera si
+    // no cambiaron).
+    const {
+      ClienteSexo: _sexo,
+      ClienteFechaNacimiento: _fecha,
+      ...resto
+    } = clienteData;
+    const updatedCliente = await Cliente.update(id, { ...resto, ...socio.datos });
     if (!updatedCliente) {
       return res.status(404).json({
         success: false,

@@ -1,4 +1,4 @@
-const { test } = require("node:test");
+const { test, describe } = require("node:test");
 const assert = require("node:assert/strict");
 const {
   normalizarHoraCorte,
@@ -71,4 +71,20 @@ test("validarHoraCorte rechaza lo que no es un entero 0..12", () => {
   for (const v of ["13", "-1", "2.5", "abc", "", null, undefined, "5h"]) {
     assert.match(validarHoraCorte(v), /entre 0 y 12/, String(v));
   }
+});
+
+describe("diaOperativoDe", () => {
+  const { diaOperativoDe } = require("../utils/diaOperativo");
+
+  test("antes de la hora de corte es el día anterior", () => {
+    assert.equal(diaOperativoDe(new Date(2026, 11, 1, 4, 59), 5), "2026-11-30");
+  });
+
+  test("desde la hora de corte es el mismo día", () => {
+    assert.equal(diaOperativoDe(new Date(2026, 11, 1, 5, 0), 5), "2026-12-01");
+  });
+
+  test("corte 0 es el día calendario", () => {
+    assert.equal(diaOperativoDe(new Date(2026, 11, 1, 0, 30), 0), "2026-12-01");
+  });
 });

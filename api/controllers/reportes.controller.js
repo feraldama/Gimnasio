@@ -27,6 +27,7 @@ const { sendError } = require("../utils/errors");
 const {
   semanaDelMes,
   rangoMes,
+  mesAnteriorDe,
   armarMetaSocios,
 } = require("../utils/metaSocios");
 const {
@@ -35,6 +36,7 @@ const {
 } = require("../utils/sociosRecuperar");
 const { armarIngresosPorPlan } = require("../utils/ingresosPorPlan");
 const {
+  diaOperativoDe,
   obtenerHoraCorte,
   sqlDiaOperativo,
   sqlDiaOperativoPago,
@@ -295,26 +297,33 @@ exports.gimnasioMetaSocios = async (req, res) => {
     const { anio, mes, error } = parseAnioMes(req);
     if (error) return res.status(400).json({ error });
 
-    const meta = await Configuracion.getNumero("META_SOCIOS_MENSUAL", 200);
-    const { desde, hasta } = rangoMes(anio, mes);
-    const porDia = await Pago.personasQuePagaronPorDia(
-      desde,
-      hasta,
-      await obtenerHoraCorte()
+    const [meta, horaCorte] = await Promise.all([
+      Configuracion.getNumero("META_SOCIOS_MENSUAL", 200),
+      obtenerHoraCorte(),
+    ]);
+    // El mes pedido y el anterior (para comparar al mismo día).
+    const ant = mesAnteriorDe(anio, mes);
+    const [porDia, porDiaAnterior] = await Promise.all(
+      [rangoMes(anio, mes), rangoMes(ant.anio, ant.mes)].map((r) =>
+        Pago.personasQuePagaronPorDia(r.desde, r.hasta, horaCorte)
+      )
     );
     // 'YYYY-MM-DD' → día del mes, que es lo que agrupa por semana.
-    const filas = porDia.map((f) => ({
-      dia: Number(String(f.dia).slice(8, 10)),
-      personas: f.personas,
-    }));
+    const aFilas = (lista) =>
+      lista.map((f) => ({
+        dia: Number(String(f.dia).slice(8, 10)),
+        personas: f.personas,
+      }));
 
     res.json(
       armarMetaSocios({
         anio,
         mes,
         meta,
-        hoy: toLocalISODate(new Date()),
-        filas,
+        // Día de trabajo: a las 2 de la mañana todavía es "ayer".
+        hoy: diaOperativoDe(new Date(), horaCorte),
+        filas: aFilas(porDia),
+        filasMesAnterior: aFilas(porDiaAnterior),
       })
     );
   } catch (e) {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   ResponsiveContainer,
   LineChart,
@@ -241,6 +241,7 @@ export default function ReportesGraficosPage() {
               tone={ESTADO_META_SOCIOS[metaSocios.estado].tone}
             />
           </div>
+          <SeguimientoMeta reporte={metaSocios} />
           <div style={{ width: "100%", height: 320 }}>
             <ResponsiveContainer>
               <ComposedChart data={metaSocios.data}>
@@ -264,6 +265,16 @@ export default function ReportesGraficosPage() {
                   strokeWidth={2}
                   name="Acumulado del mes"
                 />
+                {metaSocios.mesAnterior.total > 0 && (
+                  <Line
+                    type="monotone"
+                    dataKey="acumuladoMesAnterior"
+                    stroke="#64748b"
+                    strokeWidth={2}
+                    strokeDasharray="4 4"
+                    name={`Acumulado ${MESES[metaSocios.mesAnterior.mes - 1].toLowerCase()}`}
+                  />
+                )}
                 {metaSocios.meta > 0 && (
                   <ReferenceLine
                     y={metaSocios.meta}
@@ -987,5 +998,83 @@ export default function ReportesGraficosPage() {
         </Card>
       )}
     </div>
+  );
+}
+
+/**
+ * Seguimiento de la meta: cuántos hacen falta por día para llegar, a dónde
+ * se llega al ritmo actual y cómo venía el mes anterior al mismo día. Cada
+ * tarjeta aparece sólo cuando aplica (mes en curso, con meta, con datos).
+ */
+function SeguimientoMeta({ reporte }: { reporte: ReporteMetaSociosResponse }) {
+  const { ritmo, proyeccion, mesAnterior, diaCorte } = reporte;
+  const nombreAnterior = MESES[mesAnterior.mes - 1].toLowerCase();
+  const compararAnterior =
+    diaCorte !== null && mesAnterior.alMismoDia !== null && mesAnterior.total > 0;
+  const diferencia = reporte.totalPersonas - (mesAnterior.alMismoDia ?? 0);
+
+  const tarjetas: ReactNode[] = [];
+  if (ritmo) {
+    tarjetas.push(
+      <StatCard
+        key="ritmo"
+        label="Para llegar a la meta"
+        value={`${ritmo.porDia} por día`}
+        hint={
+          ritmo.porSemana === null
+            ? `quedan ${ritmo.diasRestantes} días, hoy incluido`
+            : `${ritmo.porSemana} por semana · quedan ${ritmo.diasRestantes} días, hoy incluido`
+        }
+      />
+    );
+  }
+  if (proyeccion) {
+    tarjetas.push(
+      <StatCard
+        key="proyeccion"
+        label="Proyección al cierre"
+        value={`~${proyeccion.proyectado}`}
+        tone={proyeccion.llega ? "success" : "warning"}
+        hint={
+          proyeccion.llega
+            ? "a este ritmo se llega a la meta"
+            : "a este ritmo no se llega a la meta"
+        }
+      />
+    );
+  } else if (ritmo) {
+    tarjetas.push(
+      <StatCard
+        key="proyeccion"
+        label="Proyección al cierre"
+        value="—"
+        hint="se calcula desde el día 8 del mes"
+      />
+    );
+  }
+  if (compararAnterior) {
+    tarjetas.push(
+      <StatCard
+        key="anterior"
+        label={
+          reporte.enCurso
+            ? `${MESES[mesAnterior.mes - 1]} al día ${diaCorte}`
+            : `${MESES[mesAnterior.mes - 1]} completo`
+        }
+        value={String(mesAnterior.alMismoDia)}
+        hint={reporte.enCurso ? `${nombreAnterior} cerró con ${mesAnterior.total}` : undefined}
+        trend={{
+          direction: diferencia > 0 ? "up" : diferencia < 0 ? "down" : "flat",
+          label:
+            diferencia === 0
+              ? `igual que ${nombreAnterior}`
+              : `${diferencia > 0 ? "+" : ""}${diferencia} vs ${nombreAnterior}`,
+        }}
+      />
+    );
+  }
+  if (tarjetas.length === 0) return null;
+  return (
+    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">{tarjetas}</div>
   );
 }

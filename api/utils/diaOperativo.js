@@ -12,6 +12,7 @@
 // La misma regla, del lado del cliente, está en client/src/utils/cierreCaja.ts
 // (diaOperativoStr).
 const Configuracion = require("../models/configuracion.model");
+const { toLocalISODate } = require("./dateUtils");
 
 const CLAVE_HORA_CORTE = "DIA_OPERATIVO_HORA_CORTE";
 const HORA_CORTE_DEFAULT = 5;
@@ -33,6 +34,14 @@ function normalizarHoraCorte(valor) {
 async function obtenerHoraCorte() {
   const row = await Configuracion.getByClave(CLAVE_HORA_CORTE);
   return normalizarHoraCorte(row ? row.ConfigValor : null);
+}
+
+/** Día de trabajo (YYYY-MM-DD, hora local) de un momento: antes de la hora
+ *  de corte es el día anterior. Sirve para saber qué día es "hoy". */
+function diaOperativoDe(fecha, horaCorte) {
+  const d = new Date(fecha);
+  if (d.getHours() < normalizarHoraCorte(horaCorte)) d.setDate(d.getDate() - 1);
+  return toLocalISODate(d);
 }
 
 /**
@@ -95,6 +104,7 @@ module.exports = {
   CLAVE_HORA_CORTE,
   HORA_CORTE_DEFAULT,
   HORA_CORTE_MAX,
+  diaOperativoDe,
   normalizarHoraCorte,
   obtenerHoraCorte,
   sqlDiaOperativo,

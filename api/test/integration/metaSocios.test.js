@@ -2,7 +2,7 @@
 // pagó y en qué semana cae.
 //
 // Requiere base. Se saltea salvo que se corra con RUN_DB_TESTS=1:
-//   RUN_DB_TESTS=1 node --test test/integration/
+//   RUN_DB_TESTS=1 node --test test/integration/*.test.js
 //
 // Apuntar DB_NAME a una copia, no a la base de producción del gimnasio.
 const { test, describe, before, after, beforeEach } = require("node:test");
@@ -132,6 +132,30 @@ describe(
         r.data.map((s) => s.acumulado),
         [1, 1, 2, 2]
       );
+    });
+
+    test("trae el mes anterior para comparar, también de diciembre a enero", async () => {
+      const c = await nuevoCliente("comparar");
+      const dic = await suscribir(c, `${ANIO - 1}-12-01`, `${ANIO - 1}-12-31`);
+      await pagar(dic, `${ANIO - 1}-12-09`); // S2 de diciembre
+      const feb = await suscribir(c, `${ANIO}-02-01`, `${ANIO}-02-28`);
+      await pagar(feb, `${ANIO}-02-20`); // S3 de febrero
+      const ene = await pedir(1);
+      assert.deepEqual(
+        { ...ene.mesAnterior, alMismoDia: undefined },
+        { anio: ANIO - 1, mes: 12, total: 1, alMismoDia: undefined }
+      );
+      const mar = await pedir(3);
+      assert.equal(mar.mesAnterior.total, 1);
+      assert.deepEqual(
+        mar.data.map((s) => s.acumuladoMesAnterior),
+        [0, 0, 1, 1]
+      );
+      // Mes futuro: todavía no hay día de corte ni ritmo ni proyección.
+      assert.equal(mar.diaCorte, null);
+      assert.equal(mar.mesAnterior.alMismoDia, null);
+      assert.equal(mar.ritmo, null);
+      assert.equal(mar.proyeccion, null);
     });
 
     test("cuenta por fecha de pago, no por inicio de la suscripción", async () => {

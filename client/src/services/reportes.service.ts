@@ -84,6 +84,7 @@ export interface ReporteMetaSociosRow {
   personas: number;
   acumulado: number;
   metaPct: number | null;
+  acumuladoMesAnterior: number;
 }
 
 export type EstadoMetaSocios =
@@ -101,6 +102,26 @@ export interface ReporteMetaSociosResponse {
   metaPct: number | null;
   faltan: number | null;
   estado: EstadoMetaSocios;
+  /** Hoy cae dentro del mes pedido. */
+  enCurso: boolean;
+  /** Hasta qué día del mes hay datos; null en un mes futuro. */
+  diaCorte: number | null;
+  mesAnterior: {
+    anio: number;
+    mes: number;
+    total: number;
+    /** Lo que llevaba el mes anterior al mismo día de corte (mes en curso)
+     *  o su total (mes cerrado); null en un mes futuro. */
+    alMismoDia: number | null;
+  };
+  /** Mes en curso sin llegar a la meta; si no, null. */
+  ritmo: {
+    diasRestantes: number;
+    porDia: number;
+    porSemana: number | null;
+  } | null;
+  /** Mes en curso desde el día 8; si no, null. */
+  proyeccion: { proyectado: number; llega: boolean } | null;
 }
 
 export const getReporteGimnasioMetaSocios = (anio: number, mes: number) =>

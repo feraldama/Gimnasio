@@ -361,7 +361,7 @@ export default function AsistenciaPage() {
         clientes={clientes}
         onSelect={handleSeleccionarCliente}
         currentUserId={user?.id}
-        showFechaNacimiento={true}
+        esSocio={true}
       />
     </div>
   );

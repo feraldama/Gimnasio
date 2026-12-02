@@ -1107,7 +1107,7 @@ export default function CrearPagoModal({
         onSelect={selectCliente}
         onCreateCliente={createAndSelectCliente}
         currentUserId={user?.id}
-        showFechaNacimiento={true}
+        esSocio={true}
       />
 
       {/* `suscripciones` ya viene filtrada (con saldo, cobrable): la regla de

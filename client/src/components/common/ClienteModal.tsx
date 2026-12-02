@@ -13,7 +13,7 @@ interface ClienteModalProps {
   onSelect: (cliente: Cliente) => void;
   onCreateCliente?: (cliente: Cliente) => void;
   currentUserId?: string;
-  showFechaNacimiento?: boolean;
+  esSocio?: boolean;
 }
 
 const ClienteModal: React.FC<ClienteModalProps> = ({
@@ -23,7 +23,7 @@ const ClienteModal: React.FC<ClienteModalProps> = ({
   onSelect,
   onCreateCliente,
   currentUserId,
-  showFechaNacimiento = false,
+  esSocio = false,
 }) => {
   const [filtros, setFiltros] = useState({
     ruc: "",
@@ -264,7 +264,7 @@ const ClienteModal: React.FC<ClienteModalProps> = ({
           onClose={() => setShowCreateModal(false)}
           onSubmit={handleCreateSubmit}
           currentUserId={currentUserId}
-          showFechaNacimiento={showFechaNacimiento}
+          esSocio={esSocio}
         />
       </div>
     </div>

@@ -420,6 +420,8 @@ export default function Sales() {
         ClienteDireccion: clienteData.ClienteDireccion,
         ClienteTelefono: clienteData.ClienteTelefono,
         ClienteTipo: clienteData.ClienteTipo,
+        ClienteSexo: clienteData.ClienteSexo || "",
+        ClienteFechaNacimiento: clienteData.ClienteFechaNacimiento || null,
         UsuarioId: clienteData.UsuarioId
           ? String(clienteData.UsuarioId).trim()
           : "",

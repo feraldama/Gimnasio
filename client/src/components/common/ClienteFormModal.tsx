@@ -3,6 +3,15 @@ import ActionButton from "./Button/ActionButton";
 import { useFocusTrap } from "../../hooks/useFocusTrap";
 import { useAuth } from "../../contexts/useAuth";
 import { calcularDV } from "../../utils/rucDv";
+import { todayLocalISO } from "../../utils/utils";
+import {
+  EDAD_MAX,
+  EDAD_MIN,
+  fechaNacimientoParaInput,
+  sexoParaSelect,
+  validarDatosSocio,
+  type ErroresDatosSocio,
+} from "../../utils/datosCliente";
 
 export interface Cliente {
   id?: string | number;
@@ -15,6 +24,8 @@ export interface Cliente {
   ClienteTelefono: string;
   ClienteTipo: string;
   ClienteFechaNacimiento?: string | null;
+  /** "F", "M" o "" (en la base va en minúscula). */
+  ClienteSexo?: string;
   UsuarioId: string;
   [key: string]: unknown;
 }
@@ -25,7 +36,12 @@ interface ClienteFormModalProps {
   currentCliente?: Cliente | null;
   onSubmit: (formData: Cliente) => void;
   currentUserId?: string;
-  showFechaNacimiento?: boolean;
+  /**
+   * Alta de un socio del gimnasio: sexo y fecha de nacimiento son
+   * obligatorios (alimentan el reporte "Perfil de los socios"). En el resto
+   * (pantalla Clientes, cancha, cantina) se muestran pero son opcionales.
+   */
+  esSocio?: boolean;
 }
 
 export default function ClienteFormModal({
@@ -34,7 +50,7 @@ export default function ClienteFormModal({
   currentCliente,
   onSubmit,
   currentUserId,
-  showFechaNacimiento = false,
+  esSocio = false,
 }: ClienteFormModalProps) {
   const [formData, setFormData] = useState<Cliente>({
     ClienteRUC: "",
@@ -44,14 +60,23 @@ export default function ClienteFormModal({
     ClienteTelefono: "",
     ClienteTipo: "MI",
     ClienteFechaNacimiento: "",
+    ClienteSexo: "",
     UsuarioId: "",
   });
+  const [errores, setErrores] = useState<ErroresDatosSocio>({});
 
   const { user } = useAuth();
 
   useEffect(() => {
+    setErrores({});
     if (currentCliente) {
-      setFormData({ ...currentCliente });
+      setFormData({
+        ...currentCliente,
+        ClienteFechaNacimiento: fechaNacimientoParaInput(
+          currentCliente.ClienteFechaNacimiento
+        ),
+        ClienteSexo: sexoParaSelect(currentCliente.ClienteSexo),
+      });
     } else {
       const userId = currentUserId || (user?.id ? String(user.id).trim() : "");
       setFormData({
@@ -62,6 +87,7 @@ export default function ClienteFormModal({
         ClienteTelefono: "",
         ClienteTipo: "MI",
         ClienteFechaNacimiento: "",
+        ClienteSexo: "",
         UsuarioId: userId,
       });
     }
@@ -71,6 +97,9 @@ export default function ClienteFormModal({
     e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>
   ) => {
     const { name, value } = e.target;
+    if (name === "ClienteSexo" || name === "ClienteFechaNacimiento") {
+      setErrores((prev) => ({ ...prev, [name]: undefined }));
+    }
     setFormData((prev) => ({
       ...prev,
       [name]:
@@ -82,6 +111,24 @@ export default function ClienteFormModal({
 
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    const encontrados = validarDatosSocio({
+      sexo: formData.ClienteSexo || "",
+      nacimiento: (formData.ClienteFechaNacimiento as string) || "",
+      obligatorios: esSocio,
+      // Una fecha vieja que no se tocó no se valida (ver utils/datosCliente).
+      fechaOriginal: currentCliente
+        ? fechaNacimientoParaInput(currentCliente.ClienteFechaNacimiento)
+        : undefined,
+      hoy: todayLocalISO(),
+    });
+    setErrores(encontrados);
+    if (Object.keys(encontrados).length > 0) {
+      const campo = encontrados.ClienteSexo
+        ? "ClienteSexo"
+        : "ClienteFechaNacimiento";
+      document.getElementById(campo)?.focus();
+      return;
+    }
     onSubmit(formData);
   };
 
@@ -286,24 +333,84 @@ export default function ClienteFormModal({
                   <option value="MA">Mayorista</option>
                 </select>
               </div>
-              {showFechaNacimiento && (
-                <div className="col-span-6 sm:col-span-3">
-                  <label
-                    htmlFor="ClienteFechaNacimiento"
-                    className="block mb-2 text-sm font-medium text-gray-900"
+              <div className="col-span-6 sm:col-span-3">
+                <label
+                  htmlFor="ClienteSexo"
+                  className="block mb-2 text-sm font-medium text-gray-900"
+                >
+                  Sexo
+                  {!esSocio && (
+                    <span className="font-normal text-gray-500"> (opcional)</span>
+                  )}
+                </label>
+                <select
+                  name="ClienteSexo"
+                  id="ClienteSexo"
+                  value={formData.ClienteSexo || ""}
+                  onChange={handleInputChange}
+                  aria-invalid={errores.ClienteSexo ? true : undefined}
+                  aria-describedby={
+                    errores.ClienteSexo ? "ClienteSexo-error" : undefined
+                  }
+                  className={`bg-gray-50 border text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 ${
+                    errores.ClienteSexo ? "border-red-500" : "border-gray-300"
+                  }`}
+                >
+                  <option value="">Sin dato</option>
+                  <option value="F">Femenino</option>
+                  <option value="M">Masculino</option>
+                </select>
+                {errores.ClienteSexo && (
+                  <p id="ClienteSexo-error" className="mt-1 text-xs text-red-600">
+                    {errores.ClienteSexo}
+                  </p>
+                )}
+              </div>
+              <div className="col-span-6 sm:col-span-3">
+                <label
+                  htmlFor="ClienteFechaNacimiento"
+                  className="block mb-2 text-sm font-medium text-gray-900"
+                >
+                  Fecha de nacimiento
+                  {!esSocio && (
+                    <span className="font-normal text-gray-500"> (opcional)</span>
+                  )}
+                </label>
+                <input
+                  type="date"
+                  name="ClienteFechaNacimiento"
+                  id="ClienteFechaNacimiento"
+                  value={(formData.ClienteFechaNacimiento as string) || ""}
+                  onChange={handleInputChange}
+                  aria-invalid={errores.ClienteFechaNacimiento ? true : undefined}
+                  aria-describedby={
+                    errores.ClienteFechaNacimiento
+                      ? "ClienteFechaNacimiento-error"
+                      : "ClienteFechaNacimiento-ayuda"
+                  }
+                  className={`bg-gray-50 border text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5 ${
+                    errores.ClienteFechaNacimiento
+                      ? "border-red-500"
+                      : "border-gray-300"
+                  }`}
+                />
+                {errores.ClienteFechaNacimiento ? (
+                  <p
+                    id="ClienteFechaNacimiento-error"
+                    className="mt-1 text-xs text-red-600"
                   >
-                    Fecha de nacimiento
-                  </label>
-                  <input
-                    type="date"
-                    name="ClienteFechaNacimiento"
-                    id="ClienteFechaNacimiento"
-                    value={(formData.ClienteFechaNacimiento as string) || ""}
-                    onChange={handleInputChange}
-                    className="bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5"
-                  />
-                </div>
-              )}
+                    {errores.ClienteFechaNacimiento}
+                  </p>
+                ) : (
+                  <p
+                    id="ClienteFechaNacimiento-ayuda"
+                    className="mt-1 text-xs text-gray-500"
+                  >
+                    La de la persona, no la de hoy (edad entre {EDAD_MIN} y{" "}
+                    {EDAD_MAX} años).
+                  </p>
+                )}
+              </div>
               <div className="col-span-6 sm:col-span-3">
                 <label
                   htmlFor="UsuarioId"
@@ -315,7 +422,7 @@ export default function ClienteFormModal({
                   type="text"
                   name="UsuarioId"
                   id="UsuarioId"
-                  value={formData.UsuarioId}
+                  value={formData.UsuarioId ?? ""}
                   readOnly
                   disabled
                   className="bg-gray-100 border border-gray-300 text-gray-900 text-sm rounded-lg block w-full p-2.5"

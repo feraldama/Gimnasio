@@ -742,7 +742,7 @@ export default function SuscripcionesList({
         onSelect={selectCliente}
         onCreateCliente={createAndSelectCliente}
         currentUserId={user?.id}
-        showFechaNacimiento={true}
+        esSocio={true}
       />
     </>
   );

@@ -1,6 +1,7 @@
 const db = require("../config/db");
 const { calcularDV } = require("../utils/rucDv");
 const { escapeLike } = require("../utils/sql");
+const { SIN_FECHA_NACIMIENTO } = require("../utils/datosCliente");
 
 // `clientes.usuarioid` es FK a `usuario.usuarioid` (constraint `iclientes1`) y
 // admite NULL, pero NO la cadena vacia: el formulario manda `UsuarioId: ""`
@@ -201,8 +202,10 @@ const Cliente = {
           ClienteDireccion,
           ClienteTelefono,
           ClienteTipo,
+          ClienteSexo,
+          ClienteFechaNacimiento,
           UsuarioId
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `;
       const values = [
         ruc,
@@ -212,6 +215,9 @@ const Cliente = {
         clienteData.ClienteDireccion || "",
         clienteData.ClienteTelefono || "",
         clienteData.ClienteTipo || "",
+        // Sin dato: '' y 1900-01-01 (columnas NOT NULL; ver utils/datosCliente.js).
+        clienteData.ClienteSexo || "",
+        clienteData.ClienteFechaNacimiento || SIN_FECHA_NACIMIENTO,
         usuarioIdParaDB(clienteData.UsuarioId),
       ];
       db.query(query, values, (err, result) => {
@@ -232,6 +238,9 @@ const Cliente = {
         "ClienteDireccion",
         "ClienteTelefono",
         "ClienteTipo",
+        // Validados y normalizados en el controlador (utils/datosCliente.js).
+        "ClienteSexo",
+        "ClienteFechaNacimiento",
         "UsuarioId",
       ];
       camposActualizables.forEach((campo) => {

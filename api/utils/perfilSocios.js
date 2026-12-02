@@ -142,6 +142,9 @@ function armarPerfil({ socios, fechaCorte }) {
 
 module.exports = {
   RANGOS,
+  EDAD_MIN,
+  EDAD_MAX,
+  SIN_FECHA_HASTA,
   fechaDeCorte,
   edadEn,
   rangoDeEdad,

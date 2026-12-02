@@ -123,6 +123,7 @@ export function useClientesPlanes({
           ClienteTelefono: clienteData.ClienteTelefono || "",
           ClienteTipo: "MI",
           ClienteFechaNacimiento: clienteData.ClienteFechaNacimiento || null,
+          ClienteSexo: clienteData.ClienteSexo || "",
           UsuarioId: String(currentUserId || ""),
         });
 
