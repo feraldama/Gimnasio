@@ -378,16 +378,34 @@ describe(
       // usa el grupo del MEDIO del pago (transferencia = 6), que del lado de
       // los egresos es TALLER. El ingreso ya baja solo: el pago se borra de
       // `pago`. Contar además el egreso descontaba la anulación dos veces.
-      await mov(F(25), 1, 6, "Anul. pago #123 Transferencia", 150000);
+      // Se reconoce por la marca AnulaPagoId (migración 029), no por el texto.
+      const r = await mov(F(25), 1, 6, "Anul. pago #123 Transferencia", 150000);
+      await q("UPDATE registrodiariocaja SET AnulaPagoId = 123 WHERE RegistroDiarioCajaId = ?", [r.insertId]);
       try {
         const t = await pedirTablero();
         assert.equal(cat(t, "TALLER"), undefined, "no debe listarse como TALLER");
         assert.equal(t.egresos.monto, 680000, "los egresos no cambian");
-      } finally {
+        // Editar el detalle (Registro Diario Caja o Corrección) no la vuelve gasto.
         await q(
-          "DELETE FROM registrodiariocaja WHERE CajaId = ? AND RegistroDiarioCajaDetalle = 'Anul. pago #123 Transferencia'",
-          [ids.caja]
+          "UPDATE registrodiariocaja SET RegistroDiarioCajaDetalle = 'Ajuste' WHERE RegistroDiarioCajaId = ?",
+          [r.insertId]
         );
+        const t2 = await pedirTablero();
+        assert.equal(cat(t2, "TALLER"), undefined, "con el detalle editado tampoco");
+        assert.equal(t2.egresos.monto, 680000);
+      } finally {
+        await q("DELETE FROM registrodiariocaja WHERE RegistroDiarioCajaId = ?", [r.insertId]);
+      }
+    });
+
+    test("un gasto cuyo detalle empieza como una anulación, sin la marca, es gasto", async () => {
+      const r = await mov(F(25), 1, 6, "Anul. pago #9 (tipeado a mano)", 15000);
+      try {
+        const t = await pedirTablero();
+        assert.equal(cat(t, "TALLER")?.monto, 15000);
+        assert.equal(t.egresos.monto, 695000);
+      } finally {
+        await q("DELETE FROM registrodiariocaja WHERE RegistroDiarioCajaId = ?", [r.insertId]);
       }
     });
 

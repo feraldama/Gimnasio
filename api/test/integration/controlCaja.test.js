@@ -165,6 +165,17 @@ describe(
       assert.equal(d.motivo, "Faltó cargar");
     });
 
+    test("anulación de un pago viejo: cuenta por la marca aunque editen el detalle", async () => {
+      // Mayo, fuera del período de los demás tests.
+      const id = await mov(A, `${ANIO}-05-02 10:00:00.5`, 1, 6, 45000, "Ajuste");
+      await q("UPDATE registrodiariocaja SET AnulaPagoId = 77 WHERE RegistroDiarioCajaId = ?", [id]);
+      const r = await pedir(`${ANIO}-05-01`, `${ANIO}-05-31`);
+      const a = r.usuarios.find((u) => u.usuarioId === A);
+      assert.deepEqual(a.anulaciones, { cantidad: 1, monto: 45000 });
+      assert.deepEqual(a.gastos, { cantidad: 0, monto: 0 });
+      assert.equal(r.detalle.find((x) => x.hechoPor === A).tipo, "Anulación pago #77");
+    });
+
     test("fechas inválidas responden 400", async () => {
       await assert.rejects(pedir(`${ANIO}-03-31`, `${ANIO}-03-01`), /respondió 400/);
     });

@@ -14,8 +14,8 @@
 //   ANULACIONES   Quién anuló:
 //                   - correccioncaja con acción ANULAR (ventas y pagos), y
 //                   - egresos que revierten un cobro: grupo 10 (ANULACION
-//                     COBRO CANCHA) o detalle "Anul. pago #" (pagos viejos sin
-//                     vínculo a caja). Esos no dejan correccioncaja.
+//                     COBRO CANCHA) o marcados con AnulaPagoId (pagos viejos
+//                     sin vínculo a caja). Esos no dejan correccioncaja.
 //                 Los cambios de estado de reservas ('X') y suscripciones
 //                 ('C') no guardan quién los hizo y no pueden entrar.
 //   TURNOS        Cierres del período con su diferencia al cerrar (> 0
@@ -34,13 +34,10 @@ const MEDIOS = {
   7: "cancha",
 };
 const GRUPO_ANULACION_CANCHA = 10;
-// Detalle del egreso con que pago.controller anula un pago sin vínculo a
-// caja ("Anul. pago #<id> <medio>"). Ese egreso usa el grupo del MEDIO del
-// pago, que del lado de los egresos es otra categoría (6 = TALLER, ...), así
-// que sólo se reconoce por el detalle. También lo usa el Tablero para no
-// contarlo como gasto.
-const PREFIJO_ANUL_PAGO = "Anul. pago #";
-const RE_ANUL_PAGO = /^Anul\. pago #(\d+)/i;
+// El egreso con que pago.controller anula un pago sin vínculo a caja usa el
+// grupo del MEDIO del pago, que del lado de los egresos es otra categoría
+// (6 = TALLER, ...). Se reconoce por AnulaPagoId (migración 029), no por el
+// detalle, que se puede editar. El Tablero usa la misma marca.
 
 /** Grupo de un ingreso de caja → medio de cobro del reporte. */
 function medioDeCobro(grupo) {
@@ -50,7 +47,7 @@ function medioDeCobro(grupo) {
 /** ¿El egreso revierte un cobro (anulación) en vez de ser un gasto? */
 function esEgresoDeAnulacion(r) {
   if (Number(r.TipoGastoGrupoId) === GRUPO_ANULACION_CANCHA) return true;
-  return RE_ANUL_PAGO.test(String(r.Detalle || ""));
+  return r.AnulaPagoId != null;
 }
 
 function json(v) {
@@ -111,8 +108,7 @@ function descripcionCorreccion(c) {
 
 function descripcionEgresoAnulacion(e) {
   if (Number(e.TipoGastoGrupoId) === GRUPO_ANULACION_CANCHA) return "Anulación cobro cancha";
-  const m = RE_ANUL_PAGO.exec(String(e.Detalle || ""));
-  return m ? `Anulación pago #${m[1]}` : "Anulación";
+  return e.AnulaPagoId != null ? `Anulación pago #${e.AnulaPagoId}` : "Anulación";
 }
 
 const vacio = (usuarioId, nombre) => ({
@@ -241,9 +237,9 @@ function armarControlCaja({ usuarios, cobros, egresos, turnos, correcciones }) {
 }
 
 module.exports = {
-  PREFIJO_ANUL_PAGO,
   medioDeCobro,
   esEgresoDeAnulacion,
+  descripcionEgresoAnulacion,
   montoCorreccion,
   armarControlCaja,
 };

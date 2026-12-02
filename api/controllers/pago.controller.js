@@ -578,17 +578,18 @@ exports.delete = async (req, res) => {
     const tipoGastoGrupoId = getTipoGastoGrupoId(pago.PagoTipo);
     // `registrodiariocajadetalle` es VARCHAR(50). El formato anterior podía
     // pasarse cuando IDs y método combinados superaban 50. Acá truncamos
-    // defensivamente y dropeamos el "suscripción #X" porque la relación se
-    // puede recuperar via el PagoId (que sí guardamos).
+    // defensivamente. El detalle es sólo para leer: lo que marca el egreso
+    // como anulación (y no como gasto) es AnulaPagoId (migración 029), que
+    // sigue valiendo aunque después alguien edite el detalle.
     const detalleRaw = `Anul. pago #${pago.PagoId} ${getLabel(pago.PagoTipo)}`;
     const detalle = detalleRaw.length > 50 ? detalleRaw.slice(0, 50) : detalleRaw;
 
     // TipoGastoId 1 = egreso: contrapartida del ingreso original
     await connection.query(
       `INSERT INTO registrodiariocaja
-       (CajaId, RegistroDiarioCajaFecha, TipoGastoId, TipoGastoGrupoId, RegistroDiarioCajaDetalle, RegistroDiarioCajaMonto, UsuarioId)
-       VALUES (?, NOW(), ?, ?, ?, ?, ?)`,
-      [apertura.CajaId, 1, tipoGastoGrupoId, detalle, pago.PagoMonto, usuarioId]
+       (CajaId, RegistroDiarioCajaFecha, TipoGastoId, TipoGastoGrupoId, RegistroDiarioCajaDetalle, RegistroDiarioCajaMonto, UsuarioId, AnulaPagoId)
+       VALUES (?, NOW(), ?, ?, ?, ?, ?, ?)`,
+      [apertura.CajaId, 1, tipoGastoGrupoId, detalle, pago.PagoMonto, usuarioId, pago.PagoId]
     );
 
     // Espejo del fix de pago.create: sólo Contado afecta el cajón físico.

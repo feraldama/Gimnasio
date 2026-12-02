@@ -189,6 +189,7 @@ module.exports = {
   "ventaproductounitario": "VentaProductoUnitario",
   "esperadocierre": "EsperadoCierre",
   "diferenciacierre": "DiferenciaCierre",
+  "anulapagoid": "AnulaPagoId",
   "aperturaref": "AperturaRef",
   "aperturaid": "AperturaId",
   "cierreid": "CierreId",

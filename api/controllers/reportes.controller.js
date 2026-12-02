@@ -468,6 +468,7 @@ exports.cajaControlUsuarios = async (req, res) => {
         `SELECT r.RegistroDiarioCajaId AS id, r.UsuarioId AS usuario_id,
                 to_char(r.RegistroDiarioCajaFecha, 'YYYY-MM-DD HH24:MI') AS fecha,
                 r.TipoGastoGrupoId AS grupo, r.RegistroDiarioCajaDetalle AS detalle,
+                r.AnulaPagoId AS anula_pago_id,
                 r.RegistroDiarioCajaMonto AS monto
            FROM registrodiariocaja r
           WHERE r.TipoGastoId = 1 AND r.TipoGastoGrupoId <> 2
@@ -558,6 +559,7 @@ exports.cajaControlUsuarios = async (req, res) => {
           fecha: r.fecha,
           TipoGastoGrupoId: Number(r.grupo),
           Detalle: r.detalle,
+          AnulaPagoId: r.anula_pago_id == null ? null : Number(r.anula_pago_id),
           monto: Number(r.monto),
         })),
         turnos,

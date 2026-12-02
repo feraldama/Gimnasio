@@ -6,6 +6,7 @@ const assert = require("node:assert/strict");
 const {
   medioDeCobro,
   esEgresoDeAnulacion,
+  descripcionEgresoAnulacion,
   montoCorreccion,
   armarControlCaja,
 } = require("../utils/controlCaja");
@@ -26,8 +27,27 @@ describe("esEgresoDeAnulacion", () => {
   test("anulación de cobro de cancha (grupo 10)", () => {
     assert.equal(esEgresoDeAnulacion({ TipoGastoGrupoId: 10, Detalle: "Anul. Contado #5" }), true);
   });
-  test("anulación de pago viejo, sin vínculo", () => {
-    assert.equal(esEgresoDeAnulacion({ TipoGastoGrupoId: 1, Detalle: "Anul. pago #12 Juan" }), true);
+  test("anulación de pago viejo, sin vínculo: marcada con AnulaPagoId", () => {
+    assert.equal(
+      esEgresoDeAnulacion({ TipoGastoGrupoId: 6, AnulaPagoId: 12, Detalle: "Anul. pago #12 Juan" }),
+      true
+    );
+  });
+  test("la marca vale aunque hayan editado el detalle", () => {
+    assert.equal(
+      esEgresoDeAnulacion({ TipoGastoGrupoId: 6, AnulaPagoId: 12, Detalle: "Ajuste" }),
+      true
+    );
+    assert.equal(
+      descripcionEgresoAnulacion({ TipoGastoGrupoId: 6, AnulaPagoId: 12, Detalle: "Ajuste" }),
+      "Anulación pago #12"
+    );
+  });
+  test("el texto solo ya no alcanza: sin marca es un gasto", () => {
+    assert.equal(
+      esEgresoDeAnulacion({ TipoGastoGrupoId: 6, AnulaPagoId: null, Detalle: "Anul. pago #12 Juan" }),
+      false
+    );
   });
   test("un gasto común no es anulación", () => {
     assert.equal(esEgresoDeAnulacion({ TipoGastoGrupoId: 8, Detalle: "Pago de basurero" }), false);
