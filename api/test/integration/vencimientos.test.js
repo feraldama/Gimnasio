@@ -405,7 +405,39 @@ describe(
       const recortada = await Suscripcion.getProximasAVencer(15, 2, 2);
       assert.ok(todas.length >= 3);
       assert.equal(recortada.length, 2);
-      assert.equal(recortada[0].SuscripcionId, todas[0].SuscripcionId);
+      assert.deepEqual(
+        recortada.map((s) => s.SuscripcionId),
+        todas.slice(0, 2).map((s) => s.SuscripcionId)
+      );
+    });
+
+    test("los que vencen el mismo día salen siempre en el mismo orden (por id)", async () => {
+      // Antes el orden era sólo por fecha de fin: con empates (muy comunes en
+      // la base real) la lista con límite y sin límite podían empezar por
+      // personas distintas. Seis empatados en el primer día de la ventana.
+      const ids = [];
+      for (let n = 1; n <= 6; n++) {
+        const c = await nuevoCliente(`empate-${n}`);
+        ids.push((await suscribir(c, enDias(-40), enDias(-7))).insertId);
+      }
+      const todas = await Suscripcion.getProximasAVencer(15, null, 2);
+      const recortada = await Suscripcion.getProximasAVencer(15, 3, 2);
+      // Dentro de un mismo día de fin, por id ascendente.
+      for (let i = 1; i < todas.length; i++) {
+        const a = todas[i - 1];
+        const b = todas[i];
+        if (String(a.SuscripcionFechaFin) === String(b.SuscripcionFechaFin)) {
+          assert.ok(
+            Number(a.SuscripcionId) < Number(b.SuscripcionId),
+            `empate en ${a.SuscripcionFechaFin}: ${a.SuscripcionId} antes de ${b.SuscripcionId}`
+          );
+        }
+      }
+      assert.deepEqual(
+        recortada.map((s) => s.SuscripcionId),
+        todas.slice(0, 3).map((s) => s.SuscripcionId)
+      );
+      assert.ok(ids.every((id) => todas.some((s) => s.SuscripcionId === id)));
     });
   }
 );

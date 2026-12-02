@@ -678,7 +678,10 @@ const Suscripcion = {
                 AND COALESCE(s.SuscripcionClasesRestantes, 0) <= ?
                 AND DATE(s.SuscripcionFechaFin) >= DATE(?))
           )
-        ORDER BY s.SuscripcionFechaFin ASC
+        -- Desempate por id: sin él, los que vencen el mismo día salían en
+        -- otro orden con LIMIT que sin LIMIT (Postgres no garantiza orden
+        -- entre empates).
+        ORDER BY s.SuscripcionFechaFin ASC, s.SuscripcionId ASC
       `;
       const query = hasLimit ? `${baseSelect} LIMIT ?` : baseSelect;
 

@@ -95,14 +95,21 @@ describe(
     });
 
     test("el alta con fecha imposible responde 400 y no crea nada", async () => {
-      const antes = (await q("SELECT COUNT(*)::int AS n FROM clientes")).at(0).n;
-      const r = await crear({ ClienteSexo: "M", ClienteFechaNacimiento: "2026-01-12" });
+      // Nombre propio de este test: otros archivos crean clientes en paralelo,
+      // así que contar el total de la tabla no sirve.
+      const nombre = `TEST-DATOS RECHAZADO ${process.pid}-${Date.now()}`;
+      const r = await crear({
+        ClienteNombre: nombre,
+        ClienteSexo: "M",
+        ClienteFechaNacimiento: "2026-01-12",
+      });
       assert.equal(r.status, 400);
       assert.equal(
         r.body.message,
         "La fecha de nacimiento no es válida: la edad tiene que estar entre 10 y 100 años."
       );
-      assert.equal((await q("SELECT COUNT(*)::int AS n FROM clientes")).at(0).n, antes);
+      const creados = await q("SELECT COUNT(*)::int AS n FROM clientes WHERE ClienteNombre = ?", [nombre]);
+      assert.equal(creados[0].n, 0);
     });
 
     test("la edición corrige sexo y fecha", async () => {
