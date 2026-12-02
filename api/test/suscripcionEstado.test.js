@@ -100,3 +100,31 @@ describe("calcularEstadoPorFechas", () => {
     assert.equal(estado, ESTADOS.FUTURA);
   });
 });
+
+describe("estadoAlEditar", () => {
+  const { estadoAlEditar } = require("../utils/suscripcionEstado");
+  const fechas = { inicio: "2000-01-01", fin: "2999-12-31" }; // vigente hoy
+
+  test("editar sin mandar estado conserva una cancelada o suspendida", () => {
+    assert.equal(estadoAlEditar({ enviado: undefined, actual: "C", ...fechas }), "C");
+    assert.equal(estadoAlEditar({ enviado: undefined, actual: "S", ...fechas }), "S");
+  });
+
+  test("editar sin mandar estado recalcula las que van por fechas", () => {
+    assert.equal(estadoAlEditar({ enviado: undefined, actual: "V", ...fechas }), "A");
+    assert.equal(
+      estadoAlEditar({ enviado: undefined, actual: "A", inicio: "2000-01-01", fin: "2000-01-31" }),
+      "V"
+    );
+  });
+
+  test("estado vacío es reactivar: recalcula por fechas aunque esté cancelada", () => {
+    assert.equal(estadoAlEditar({ enviado: "", actual: "C", ...fechas }), "A");
+    assert.equal(estadoAlEditar({ enviado: null, actual: "S", ...fechas }), "A");
+  });
+
+  test("un estado mandado se respeta", () => {
+    assert.equal(estadoAlEditar({ enviado: "C", actual: "A", ...fechas }), "C");
+    assert.equal(estadoAlEditar({ enviado: "S", actual: "C", ...fechas }), "S");
+  });
+});

@@ -1,7 +1,10 @@
 const db = require("../config/db");
 const { todayLocalISO, addDaysLocal } = require("../utils/dateUtils");
 const { escapeLike } = require("../utils/sql");
-const { calcularEstadoPorFechas } = require("../utils/suscripcionEstado");
+const {
+  calcularEstadoPorFechas,
+  estadoAlEditar,
+} = require("../utils/suscripcionEstado");
 const { fotosSuscripcionTx, registrarCambioTx } = require("./cambioEstado.model");
 const { ELIMINADA } = require("../utils/cambioEstado");
 
@@ -219,13 +222,6 @@ const Suscripcion = {
    * @param {string|null} usuarioId  usuario del token
    */
   update: async (id, suscripcionData, usuarioId = null) => {
-    // Si vino estado manual (CANCELADA/SUSPENDIDA) se respeta; si no, se recalcula.
-    const estado =
-      suscripcionData.SuscripcionEstado ||
-      calcularEstadoPorFechas(
-        suscripcionData.SuscripcionFechaInicio,
-        suscripcionData.SuscripcionFechaFin
-      );
     // SuscripcionClasesRestantes ahora es editable. Si llega `undefined`
     // (formularios que no lo manejan), usamos COALESCE en SQL para no
     // sobrescribir el cupo existente con NULL. Si llega un número, se
@@ -242,6 +238,14 @@ const Suscripcion = {
         await conn.rollback();
         return null;
       }
+      // Editar sin mandar estado conserva una cancelada o suspendida;
+      // estado vacío es "Reactivar" (utils/suscripcionEstado.js).
+      const estado = estadoAlEditar({
+        enviado: suscripcionData.SuscripcionEstado,
+        actual: foto.estado,
+        inicio: suscripcionData.SuscripcionFechaInicio,
+        fin: suscripcionData.SuscripcionFechaFin,
+      });
       await conn.query(
         `UPDATE suscripcion
             SET ClienteId = ?,

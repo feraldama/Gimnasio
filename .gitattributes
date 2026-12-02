@@ -1,0 +1,2 @@
+# Los scripts de bash con fin de línea de Windows (CRLF) fallan al correr.
+*.sh text eol=lf

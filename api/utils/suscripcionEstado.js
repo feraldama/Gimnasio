@@ -24,4 +24,23 @@ function calcularEstadoPorFechas(fechaInicio, fechaFin) {
   return ESTADOS.ACTIVA;
 }
 
-module.exports = { ESTADOS, calcularEstadoPorFechas };
+const MANUALES = new Set([ESTADOS.CANCELADA, ESTADOS.SUSPENDIDA]);
+
+/**
+ * Estado que queda al editar una suscripción.
+ *   enviado undefined  la edición no tocó el estado (formulario "Editar"):
+ *                      una cancelada o suspendida SIGUE así; las demás se
+ *                      recalculan por las fechas (pueden haber cambiado).
+ *   enviado "" o null  "Reactivar": se recalcula por las fechas.
+ *   enviado A/V/F/C/S  se respeta.
+ * Antes "sin estado" y "vacío" eran lo mismo y editar una cancelada la
+ * reactivaba sin aviso.
+ */
+function estadoAlEditar({ enviado, actual, inicio, fin }) {
+  if (enviado === undefined) {
+    return MANUALES.has(actual) ? actual : calcularEstadoPorFechas(inicio, fin);
+  }
+  return enviado || calcularEstadoPorFechas(inicio, fin);
+}
+
+module.exports = { ESTADOS, calcularEstadoPorFechas, estadoAlEditar };

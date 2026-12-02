@@ -138,9 +138,31 @@ describe(
       assert.equal(c[0].datos.plan, "TEST-CE PLAN");
     });
 
-    test("editar sin estado una suscripción cancelada la reactiva, y queda registrado", async () => {
+    test("editar una suscripción cancelada (sin mandar estado) la deja cancelada", async () => {
+      // Antes el formulario de edición la reactivaba sin aviso: no manda el
+      // estado y la API lo recalculaba por las fechas.
       const id = await nuevaSuscripcion("C");
+      const r = await llamar(susCtrl.update, {
+        params: { id: String(id) },
+        body: bodySuscripcion({ SuscripcionClasesRestantes: 4 }),
+      });
+      assert.equal(r.status, 200);
+      const [fila] = await q("SELECT SuscripcionEstado AS e, SuscripcionClasesRestantes AS c FROM suscripcion WHERE SuscripcionId = ?", [id]);
+      assert.equal(fila.e, "C");
+      assert.equal(Number(fila.c), 4, "el resto del cambio se guarda");
+      assert.equal((await cambios("SUSCRIPCION", id)).length, 0);
+    });
+
+    test("editar una suspendida también la deja suspendida", async () => {
+      const id = await nuevaSuscripcion("S");
       await llamar(susCtrl.update, { params: { id: String(id) }, body: bodySuscripcion({}) });
+      const [fila] = await q("SELECT SuscripcionEstado AS e FROM suscripcion WHERE SuscripcionId = ?", [id]);
+      assert.equal(fila.e, "S");
+    });
+
+    test("Reactivar (estado vacío) la vuelve a calcular por fechas y queda registrado", async () => {
+      const id = await nuevaSuscripcion("C");
+      await llamar(susCtrl.update, { params: { id: String(id) }, body: bodySuscripcion({ SuscripcionEstado: "" }) });
       const c = await cambios("SUSCRIPCION", id);
       assert.deepEqual(c.map((x) => [x.antes, x.despues]), [["C", "A"]]);
     });
