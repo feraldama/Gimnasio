@@ -3,7 +3,7 @@ const db = require("../config/db");
 const { todayLocalISO, addDaysLocal } = require("../utils/dateUtils");
 const { PAGO_TIPOS, getTipoGastoGrupoId, getLabel } = require("../constants/pagoTipos");
 const { calcularEstadoPorFechas } = require("../utils/suscripcionEstado");
-const { sendError } = require("../utils/errors");
+const { sendError, esClaveForaneaEnUso } = require("../utils/errors");
 const { obtenerHoraCorte } = require("../utils/diaOperativo");
 const { normalizeRegistroFecha } = require("../utils/registroFecha");
 const { anularPagoVinculadoTx } = require("../models/correccionCaja.model");
@@ -617,7 +617,7 @@ exports.delete = async (req, res) => {
     if (error?.status) {
       return res.status(error.status).json({ message: error.message });
     }
-    if (error?.message?.includes("a foreign key constraint fails")) {
+    if (esClaveForaneaEnUso(error)) {
       return res.status(400).json({
         message:
           "No se puede eliminar el pago porque tiene registros asociados.",

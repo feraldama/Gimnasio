@@ -1,6 +1,6 @@
 const Cliente = require("../models/cliente.model");
 const db = require("../config/db");
-const { sendError, mensajeConflictoUnico } = require("../utils/errors");
+const { sendError, mensajeConflictoUnico, esClaveForaneaEnUso } = require("../utils/errors");
 const { datosDeSocio } = require("../utils/datosCliente");
 const { toLocalISODate } = require("../utils/dateUtils");
 
@@ -225,9 +225,7 @@ exports.deleteCliente = async (req, res) => {
   } catch (error) {
     console.error(error);
     if (
-      error &&
-      error.message &&
-      error.message.includes("a foreign key constraint fails")
+      esClaveForaneaEnUso(error)
     ) {
       return res.status(400).json({
         success: false,

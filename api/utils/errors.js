@@ -35,6 +35,19 @@ function mensajeConflictoUnico(err) {
   );
 }
 
+/**
+ * ¿El error es por borrar algo que otros registros usan (clave foránea)?
+ * Postgres responde con el código 23503; el texto viene en el idioma del
+ * servidor (acá, castellano). Los controladores preguntaban por el texto de
+ * MySQL ("a foreign key constraint fails"), que Postgres nunca manda: por eso
+ * esos borrados respondían "Error interno" en vez del aviso.
+ */
+function esClaveForaneaEnUso(err) {
+  if (!err) return false;
+  if (err.code === "23503") return true;
+  return String(err.message || "").includes("a foreign key constraint fails");
+}
+
 function isSafeMessage(err) {
   if (!err) return false;
   // mysql2 / mariadb errors: tienen estas props
@@ -55,6 +68,7 @@ function sendError(res, err, status = 500, fallback = "Error interno") {
 }
 
 module.exports = {
+  esClaveForaneaEnUso,
   isSafeMessage,
   sendError,
   mensajeConflictoUnico,

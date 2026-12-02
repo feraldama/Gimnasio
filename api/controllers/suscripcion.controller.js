@@ -1,5 +1,5 @@
 const Suscripcion = require("../models/suscripcion.model");
-const { sendError } = require("../utils/errors");
+const { sendError, esClaveForaneaEnUso } = require("../utils/errors");
 
 exports.getAll = async (req, res) => {
   const limit = parseInt(req.query.limit) || 10;
@@ -84,9 +84,7 @@ exports.delete = async (req, res) => {
     res.json({ message: "Suscripción eliminada exitosamente" });
   } catch (error) {
     if (
-      error &&
-      error.message &&
-      error.message.includes("a foreign key constraint fails")
+      esClaveForaneaEnUso(error)
     ) {
       return res.status(400).json({
         message:

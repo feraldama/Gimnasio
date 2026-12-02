@@ -1,5 +1,5 @@
 const Usuario = require("../models/usuario.model");
-const { sendError } = require("../utils/errors");
+const { sendError, esClaveForaneaEnUso } = require("../utils/errors");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const PerfilMenu = require("../models/perfilmenu.model");
@@ -376,9 +376,7 @@ exports.deleteUsuario = async (req, res) => {
   } catch (error) {
     console.error(error);
     if (
-      error &&
-      error.message &&
-      error.message.includes("a foreign key constraint fails")
+      esClaveForaneaEnUso(error)
     ) {
       // Si aún así hay un error de foreign key, intentar obtener más información
       try {

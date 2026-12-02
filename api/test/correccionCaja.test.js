@@ -226,6 +226,23 @@ describe("validarCambioRegistro", () => {
     assert.equal(validarCambioRegistro({ reg: cierre, accion: "EDITAR", cambios: { TipoGastoId: 2 } }).status, 409);
     assert.equal(validarCambioRegistro({ reg: cierre, accion: "EDITAR", cambios: { RegistroDiarioCajaMonto: 1 } }), null);
   });
+  test("una anulación de pago no cambia de egreso a ingreso", () => {
+    const anulacion = { ...egreso, TipoGastoGrupoId: 6, AnulaPagoId: 180 };
+    const r = validarCambioRegistro({ reg: anulacion, accion: "EDITAR", cambios: { TipoGastoId: 2 } });
+    assert.equal(r.status, 409);
+    assert.equal(
+      r.message,
+      "Este egreso anula el pago #180: no se puede pasar a ingreso (sumaría a la caja un cobro que ya no existe)."
+    );
+    // El resto se sigue pudiendo corregir (monto, detalle).
+    assert.equal(
+      validarCambioRegistro({ reg: anulacion, accion: "EDITAR", cambios: { RegistroDiarioCajaMonto: 1, RegistroDiarioCajaDetalle: "x" } }),
+      null
+    );
+  });
+  test("un egreso común sí puede pasar a ingreso, como antes", () => {
+    assert.equal(validarCambioRegistro({ reg: egreso, accion: "EDITAR", cambios: { TipoGastoId: 2 } }), null);
+  });
   test("un movimiento no se convierte en apertura/cierre", () => {
     assert.equal(validarCambioRegistro({ reg: egreso, accion: "EDITAR", cambios: { TipoGastoGrupoId: 2 } }).status, 409);
   });

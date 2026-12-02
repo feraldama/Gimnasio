@@ -343,6 +343,18 @@ function validarCambioRegistro({ reg, accion, cambios = {}, turnoCerrado }) {
     if (!esCaja && grupoNuevo === 2) {
       return { status: 409, message: "Un movimiento no se puede convertir en apertura o cierre de caja." };
     }
+    // El egreso que anula un pago viejo (AnulaPagoId, migración 029) no pasa
+    // a ingreso: sumaría a la caja un cobro que ya no existe.
+    if (
+      reg.AnulaPagoId != null &&
+      "TipoGastoId" in cambios &&
+      Number(cambios.TipoGastoId) !== Number(reg.TipoGastoId)
+    ) {
+      return {
+        status: 409,
+        message: `Este egreso anula el pago #${reg.AnulaPagoId}: no se puede pasar a ingreso (sumaría a la caja un cobro que ya no existe).`,
+      };
+    }
     if (turnoCerrado) {
       const prohibidos = Object.keys(cambios).filter((c) => !CAMPOS_TURNO_CERRADO.has(c));
       if (prohibidos.length) {

@@ -1,5 +1,5 @@
 const TipoGastoGrupo = require("../models/tipogastogrupo.model");
-const { sendError } = require("../utils/errors");
+const { sendError, esClaveForaneaEnUso } = require("../utils/errors");
 const TipoGasto = require("../models/tipogasto.model");
 
 exports.getAll = async (req, res) => {
@@ -78,9 +78,7 @@ exports.delete = async (req, res) => {
   } catch (error) {
     console.error(error);
     if (
-      error &&
-      error.message &&
-      error.message.includes("a foreign key constraint fails")
+      esClaveForaneaEnUso(error)
     ) {
       return res.status(400).json({
         message:

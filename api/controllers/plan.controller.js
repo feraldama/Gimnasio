@@ -1,5 +1,5 @@
 const Plan = require("../models/plan.model");
-const { sendError } = require("../utils/errors");
+const { sendError, esClaveForaneaEnUso } = require("../utils/errors");
 
 // Reglas mínimas de coherencia para los campos del plan según su modalidad.
 // Sin estas validaciones, una mala carga (OPEN con duración 0, CLASES con
@@ -99,9 +99,7 @@ exports.delete = async (req, res) => {
     res.json({ message: "Plan eliminado exitosamente" });
   } catch (error) {
     if (
-      error &&
-      error.message &&
-      error.message.includes("a foreign key constraint fails")
+      esClaveForaneaEnUso(error)
     ) {
       return res.status(400).json({
         message:
