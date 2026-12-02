@@ -1,17 +1,22 @@
 import { useEffect, useState } from "react";
 import {
   getSociosRecuperar,
+  registrarContactoSocio,
+  type ContactoSocio,
   type SociosRecuperarResponse,
 } from "../../services/reportes.service";
 import { enlaceWhatsApp, mensajeRecuperar } from "../../utils/whatsapp";
 
 const ddmmaaaa = (iso: string) => iso.split("-").reverse().join("/");
+/** "2026-12-02 14:30" → "02/12 14:30" */
+const cuando = (f: string) => `${ddmmaaaa(f.slice(0, 10)).slice(0, 5)} ${f.slice(11, 16)}`;
 
 /**
  * "Socios para recuperar" en pantalla, para contactarlos uno por uno: cada
  * socio con celular tiene un botón que abre WhatsApp con un mensaje sugerido.
- * Los que ya se abrieron quedan marcados mientras la lista esté abierta,
- * para no escribirle dos veces a la misma persona.
+ * Al tocarlo queda registrado quién le escribió y cuándo (en la base: lo ve
+ * cualquiera que abra la lista), para no escribirle dos veces a la misma
+ * persona y para medir cuántos vuelven.
  */
 export default function ListaRecuperar({
   diasDesde,
@@ -22,7 +27,17 @@ export default function ListaRecuperar({
 }) {
   const [datos, setDatos] = useState<SociosRecuperarResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [abiertos, setAbiertos] = useState<Set<number>>(new Set());
+  // Contactos registrados en esta sesión (pisan el que vino con la lista).
+  const [contactos, setContactos] = useState<Map<number, ContactoSocio>>(new Map());
+  const [errorContacto, setErrorContacto] = useState<string | null>(null);
+
+  const registrar = (clienteId: number) => {
+    registrarContactoSocio(clienteId)
+      .then((c) => setContactos((prev) => new Map(prev).set(clienteId, c)))
+      .catch((e: { message?: string }) =>
+        setErrorContacto(e?.message || "No se pudo registrar el contacto"),
+      );
+  };
 
   useEffect(() => {
     let vigente = true;
@@ -49,18 +64,30 @@ export default function ListaRecuperar({
     );
   }
 
-  const { resumen } = datos;
+  const { resumen, seguimiento } = datos;
+  const contactoDe = (s: { clienteId: number; contacto: ContactoSocio | null }) =>
+    contactos.get(s.clienteId) ?? s.contacto;
+  const contactados = datos.data.filter((s) => contactoDe(s)).length;
   return (
     <div className="space-y-2">
       <p className="text-xs text-slate-600">
         {resumen.total} socios · {resumen.conWhatsapp} con celular para
-        WhatsApp · {abiertos.size} abiertos
+        WhatsApp · {contactados} contactados
       </p>
+      {seguimiento.contactados > 0 && (
+        <p className="text-xs text-slate-600">
+          Últimos {seguimiento.dias} días: {seguimiento.contactados} contactados,{" "}
+          <span className="font-semibold text-slate-800">
+            {seguimiento.volvieron} volvieron a pagar ({seguimiento.porcentaje}%)
+          </span>
+        </p>
+      )}
+      {errorContacto && <p className="text-xs text-red-600">{errorContacto}</p>}
       <ul className="max-h-[50vh] overflow-y-auto divide-y divide-slate-200 border border-slate-200 rounded-md">
         {datos.data.map((s) => {
           const nombre = `${s.nombre} ${s.apellido}`.trim();
           const vencio = ddmmaaaa(s.fechaVencimiento);
-          const abierto = abiertos.has(s.clienteId);
+          const contacto = contactoDe(s);
           return (
             <li
               key={s.clienteId}
@@ -75,6 +102,12 @@ export default function ListaRecuperar({
                   {s.diasSinPlan === 1 ? "día" : "días"}
                   {s.suscripciones > 1 && ` · ${s.suscripciones} suscripciones`}
                 </p>
+                {contacto && (
+                  <p className="text-xs text-green-800">
+                    ✓ Contactado por {contacto.usuarioNombre} el {cuando(contacto.fecha)}
+                    {contacto.veces > 1 && ` (${contacto.veces} veces)`}
+                  </p>
+                )}
               </div>
               {s.whatsapp ? (
                 <a
@@ -88,17 +121,15 @@ export default function ListaRecuperar({
                   )}
                   target="_blank"
                   rel="noopener noreferrer"
-                  onClick={() =>
-                    setAbiertos((prev) => new Set(prev).add(s.clienteId))
-                  }
+                  onClick={() => registrar(s.clienteId)}
                   aria-label={`Escribir por WhatsApp a ${nombre}`}
                   className={`shrink-0 text-xs font-semibold px-3 py-1.5 rounded-md border ${
-                    abierto
-                      ? "border-slate-300 text-slate-600 bg-white"
+                    contacto
+                      ? "border-slate-300 text-slate-700 bg-white hover:bg-slate-50"
                       : "border-green-700 text-white bg-green-700 hover:bg-green-800"
                   }`}
                 >
-                  {abierto ? "✓ Abierto" : "WhatsApp"}
+                  {contacto ? "Escribir otra vez" : "WhatsApp"}
                 </a>
               ) : (
                 <span className="shrink-0 text-xs text-slate-500">

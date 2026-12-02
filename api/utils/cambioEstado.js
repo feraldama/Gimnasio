@@ -1,9 +1,14 @@
 // Historial de cambios de estado hechos a mano en suscripciones y reservas de
 // cancha (tabla cambioestado, migración 030).
 //
-// Qué se registra: todo cambio de estado por los caminos de edición,
-// cancelación de serie y eliminación (models/cambioEstado.model.js). Qué se
-// muestra en "Control de caja por usuario" (clasificarCambio):
+// Qué se registra (debeRegistrar), por los caminos de edición, cancelación
+// de serie y eliminación (models/cambioEstado.model.js):
+//   - reservas: todo cambio de estado hecho a mano (marcar "Pagada" sin
+//     cobro también es de control);
+//   - suscripciones: sólo lo que entra o sale de Cancelada o Suspendida, y
+//     las eliminaciones. Vigente/vencida/futura se recalculan por fechas en
+//     cada edición y sólo ensuciarían el historial.
+// Qué se muestra en "Control de caja por usuario" (clasificarCambio):
 //   CANCELACION   pasar a cancelada: suscripción 'C', reserva 'X'
 //   ELIMINACION   borrar el registro (despues = 'ELIMINADA')
 //   REACTIVACION  salir de cancelada (una reserva cancelada que pasa a
@@ -21,6 +26,15 @@ const NOMBRE_ESTADO = {
   SUSCRIPCION: { A: "vigente", V: "vencida", F: "futura", S: "suspendida", C: "cancelada" },
   RESERVA: { R: "reservada", P: "pagada", X: "cancelada" },
 };
+
+const MANUALES_SUSCRIPCION = new Set(["C", "S"]);
+
+/** ¿Este cambio va al historial? */
+function debeRegistrar({ entidad, antes, despues }) {
+  if (antes === despues) return false;
+  if (despues === ELIMINADA || entidad !== "SUSCRIPCION") return true;
+  return MANUALES_SUSCRIPCION.has(antes) || MANUALES_SUSCRIPCION.has(despues);
+}
 
 /** 'CANCELACION' | 'ELIMINACION' | 'REACTIVACION' | null. */
 function clasificarCambio({ entidad, antes, despues }) {
@@ -75,6 +89,7 @@ function montoCambio(c) {
 module.exports = {
   ELIMINADA,
   CANCELADO,
+  debeRegistrar,
   clasificarCambio,
   descripcionCambio,
   detalleCambio,

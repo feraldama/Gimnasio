@@ -1378,6 +1378,7 @@ const ReportesPage: React.FC = () => {
             "Días sin plan",
             "Suscr.",
             "Total pagado",
+            "Contactado",
           ],
         ],
         body: r.data.map((f, i) => [
@@ -1389,6 +1390,9 @@ const ReportesPage: React.FC = () => {
           String(f.diasSinPlan),
           String(f.suscripciones),
           formatMiles(f.totalPagado),
+          f.contacto
+            ? `${formatearFecha(f.contacto.fecha.slice(0, 10)).slice(0, 5)} ${f.contacto.usuarioNombre}${f.contacto.veces > 1 ? ` (${f.contacto.veces})` : ""}`
+            : "-",
         ]),
         startY: 32,
         theme: "grid",
@@ -1411,7 +1415,7 @@ const ReportesPage: React.FC = () => {
       y += 6;
       doc.setFontSize(10);
       doc.text(
-        `Total: ${r.resumen.total}  |  Con teléfono: ${r.resumen.conTelefono} (${r.resumen.conWhatsapp} con celular para WhatsApp)  |  Sin teléfono: ${r.resumen.total - r.resumen.conTelefono}`,
+        `Total: ${r.resumen.total}  |  Con teléfono: ${r.resumen.conTelefono} (${r.resumen.conWhatsapp} con celular para WhatsApp)  |  Sin teléfono: ${r.resumen.total - r.resumen.conTelefono}  |  Ya contactados: ${r.resumen.conContacto}`,
         14,
         y,
       );

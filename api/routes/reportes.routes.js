@@ -56,6 +56,12 @@ router.get(
   requireAnyPerm(["REPORTES"], "leer"),
   ctrl.gimnasioSociosRecuperar
 );
+// Quien puede ver la lista puede registrar que le escribió a un socio.
+router.post(
+  "/gimnasio/socios-recuperar/:clienteId/contacto",
+  requireAnyPerm(["REPORTES"], "leer"),
+  ctrl.gimnasioContactarSocio
+);
 router.get(
   "/gimnasio/ingresos-por-plan",
   requireAnyPerm(["REPORTES"], "leer"),

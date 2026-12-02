@@ -33,9 +33,11 @@ const {
 const {
   parseRangoDias,
   resumirSociosRecuperar,
+  armarSeguimiento,
 } = require("../utils/sociosRecuperar");
 const { armarIngresosPorPlan } = require("../utils/ingresosPorPlan");
 const { numeroWhatsApp } = require("../utils/whatsapp");
+const ContactoSocio = require("../models/contactoSocio.model");
 const CambioEstado = require("../models/cambioEstado.model");
 const {
   diaOperativoDe,
@@ -367,7 +369,9 @@ exports.gimnasioSociosRecuperar = async (req, res) => {
               u.fin::text AS fecha_vencimiento,
               (?::date - u.fin)::int AS dias_sin_plan,
               h.suscripciones,
-              h.total_pagado
+              h.total_pagado,
+              kv.contacto_veces, ku.contacto_fecha, ku.contacto_usuario,
+              ku.contacto_usuario_nombre
          FROM ultima u
          JOIN clientes c ON c.ClienteId = u.ClienteId
          JOIN LATERAL (
@@ -380,6 +384,7 @@ exports.gimnasioSociosRecuperar = async (req, res) => {
             WHERE s2.ClienteId = u.ClienteId
               AND s2.SuscripcionEstado <> 'C'
          ) h ON true
+         ${ContactoSocio.sqlUltimoContacto("u.ClienteId", "u.fin")}
         WHERE (?::date - u.fin) BETWEEN ? AND ?
         ORDER BY u.fin DESC, c.ClienteNombre, c.ClienteApellido`,
       [hoy, hoy, diasDesde, diasHasta]
@@ -396,7 +401,11 @@ exports.gimnasioSociosRecuperar = async (req, res) => {
       diasSinPlan: Number(f.dias_sin_plan),
       suscripciones: Number(f.suscripciones),
       totalPagado: Number(f.total_pagado),
+      contacto: ContactoSocio.contactoDeFila(f),
     }));
+
+    const DIAS_SEGUIMIENTO = 30;
+    const seg = await ContactoSocio.seguimiento(addDaysLocal(hoy, -(DIAS_SEGUIMIENTO - 1)));
 
     res.json({
       fecha: hoy,
@@ -404,7 +413,24 @@ exports.gimnasioSociosRecuperar = async (req, res) => {
       diasHasta,
       data,
       resumen: resumirSociosRecuperar(data),
+      seguimiento: armarSeguimiento({ dias: DIAS_SEGUIMIENTO, ...seg }),
     });
+  } catch (e) {
+    sendError(res, e, 500);
+  }
+};
+
+// Registra que el usuario le escribió por WhatsApp a un socio de la lista
+// (al tocar el botón). Devuelve su contacto actual para mostrarlo.
+exports.gimnasioContactarSocio = async (req, res) => {
+  try {
+    const clienteId = Number(req.params.clienteId);
+    if (!Number.isInteger(clienteId) || clienteId <= 0) {
+      return res.status(400).json({ error: "Cliente inválido" });
+    }
+    const contacto = await ContactoSocio.registrar(clienteId, req.user?.id ?? null);
+    if (!contacto) return res.status(404).json({ error: "Cliente no encontrado" });
+    res.status(201).json({ contacto });
   } catch (e) {
     sendError(res, e, 500);
   }

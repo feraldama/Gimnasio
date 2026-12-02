@@ -16,6 +16,11 @@
 //                     renovaba y se cortó (suele ser más fácil de recuperar).
 //   WHATSAPP          Número para wa.me si el teléfono es un celular
 //                     (utils/whatsapp.js); null si no lo es.
+//   CONTACTO          Último contacto por WhatsApp desde la lista, posterior
+//                     al vencimiento, y cuántas veces (contactosocio,
+//                     migración 031; regla en models/contactoSocio.model.js).
+//   SEGUIMIENTO       De los contactados en los últimos 30 días, cuántos
+//                     volvieron a pagar después del contacto.
 
 const DIAS_DESDE_DEFAULT = 1;
 const DIAS_HASTA_DEFAULT = 60;
@@ -57,7 +62,9 @@ function resumirSociosRecuperar(filas) {
   const porPlan = new Map();
   let conTelefono = 0;
   let conWhatsapp = 0;
+  let conContacto = 0;
   for (const f of filas || []) {
+    if (f.contacto) conContacto++;
     if (String(f.telefono || "").trim() !== "") conTelefono++;
     if (f.whatsapp) conWhatsapp++;
     porPlan.set(f.planNombre, (porPlan.get(f.planNombre) || 0) + 1);
@@ -66,13 +73,25 @@ function resumirSociosRecuperar(filas) {
     total: (filas || []).length,
     conTelefono,
     conWhatsapp,
+    conContacto,
     porPlan: [...porPlan.entries()]
       .map(([planNombre, cantidad]) => ({ planNombre, cantidad }))
       .sort((a, b) => b.cantidad - a.cantidad),
   };
 }
 
+/** Contactados y vueltos en `dias` días, con el porcentaje (entero). */
+function armarSeguimiento({ dias, contactados, volvieron }) {
+  return {
+    dias,
+    contactados,
+    volvieron,
+    porcentaje: contactados > 0 ? Math.round((volvieron / contactados) * 100) : null,
+  };
+}
+
 module.exports = {
+  armarSeguimiento,
   DIAS_DESDE_DEFAULT,
   DIAS_HASTA_DEFAULT,
   parseRangoDias,

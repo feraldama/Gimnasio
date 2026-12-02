@@ -446,6 +446,16 @@ export interface SocioRecuperarRow {
   diasSinPlan: number;
   suscripciones: number;
   totalPagado: number;
+  /** Último contacto por WhatsApp desde la lista, posterior al vencimiento. */
+  contacto: ContactoSocio | null;
+}
+
+export interface ContactoSocio {
+  /** YYYY-MM-DD HH:mm */
+  fecha: string;
+  usuario: string;
+  usuarioNombre: string;
+  veces: number;
 }
 
 export interface SociosRecuperarResponse {
@@ -457,7 +467,15 @@ export interface SociosRecuperarResponse {
     total: number;
     conTelefono: number;
     conWhatsapp: number;
+    conContacto: number;
     porPlan: { planNombre: string; cantidad: number }[];
+  };
+  /** De los contactados en los últimos `dias` días, cuántos volvieron a pagar. */
+  seguimiento: {
+    dias: number;
+    contactados: number;
+    volvieron: number;
+    porcentaje: number | null;
   };
 }
 
@@ -467,6 +485,20 @@ export const getSociosRecuperar = (diasDesde: number, diasHasta: number) =>
     { diasDesde, diasHasta },
     "Error al obtener socios para recuperar"
   );
+
+/** Registra que el usuario le escribió por WhatsApp a un socio de la lista. */
+export async function registrarContactoSocio(clienteId: number): Promise<ContactoSocio> {
+  try {
+    const r = await api.post(
+      `/reportes/gimnasio/socios-recuperar/${clienteId}/contacto`,
+    );
+    return (r.data as { contacto: ContactoSocio }).contacto;
+  } catch (e) {
+    const ax = e as AxiosError<{ error?: string; message?: string }>;
+    const data = ax.response?.data;
+    throw { message: data?.error || data?.message || "No se pudo registrar el contacto" };
+  }
+}
 
 // Ingreso cobrado por plan en un período. El total cierra contra la línea
 // Gimnasio del Tablero mensual. Definiciones en api/utils/ingresosPorPlan.js.

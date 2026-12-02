@@ -174,6 +174,21 @@ describe(
       assert.equal((await cambios("SUSCRIPCION", id)).length, 0);
     });
 
+    test("una vigente que al editar pasa a vencida (por fechas) no ensucia el historial", async () => {
+      const id = await nuevaSuscripcion("A");
+      const r = await llamar(susCtrl.update, {
+        params: { id: String(id) },
+        body: bodySuscripcion({
+          SuscripcionFechaInicio: addDaysLocal(hoy, -60),
+          SuscripcionFechaFin: addDaysLocal(hoy, -30),
+        }),
+      });
+      assert.equal(r.status, 200);
+      const [fila] = await q("SELECT SuscripcionEstado AS e FROM suscripcion WHERE SuscripcionId = ?", [id]);
+      assert.equal(fila.e, "V");
+      assert.equal((await cambios("SUSCRIPCION", id)).length, 0);
+    });
+
     test("suscripción inexistente: 404 y nada registrado", async () => {
       const r = await llamar(susCtrl.update, { params: { id: "999999999" }, body: bodySuscripcion({ SuscripcionEstado: "C" }) });
       assert.equal(r.status, 404);

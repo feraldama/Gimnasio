@@ -10,6 +10,7 @@
 // renombra los nombres que coinciden con columnas conocidas (plan, cancha).
 const db = require("../config/db");
 const { sqlDiaOperativo } = require("../utils/diaOperativo");
+const { debeRegistrar } = require("../utils/cambioEstado");
 
 /** Foto de suscripciones por id, bloqueadas para el cambio. Map id → foto. */
 async function fotosSuscripcionTx(conn, ids) {
@@ -85,11 +86,12 @@ async function fotosReservaTx(conn, ids) {
 }
 
 /**
- * Agrega un cambio al historial si el estado cambió (o se eliminó).
+ * Agrega un cambio al historial si corresponde (debeRegistrar: no guarda los
+ * cambios de vigencia por fechas de una suscripción).
  * @param {object} conn  conexión de la transacción del cambio
  */
 async function registrarCambioTx(conn, { entidad, entidadId, antes, despues, usuarioId, datos }) {
-  if (antes === despues) return null;
+  if (!debeRegistrar({ entidad, antes, despues })) return null;
   const [r] = await conn.query(
     `INSERT INTO cambioestado (UsuarioId, CambioEstadoEntidad, CambioEstadoEntidadId,
         CambioEstadoAntes, CambioEstadoDespues, CambioEstadoDatos)

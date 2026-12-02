@@ -7,6 +7,7 @@ const assert = require("node:assert/strict");
 const {
   parseRangoDias,
   resumirSociosRecuperar,
+  armarSeguimiento,
 } = require("../utils/sociosRecuperar");
 const { armarIngresosPorPlan } = require("../utils/ingresosPorPlan");
 
@@ -74,11 +75,20 @@ describe("resumirSociosRecuperar", () => {
     );
   });
 
+  test("cuenta a quiénes ya se contactó", () => {
+    const r = resumirSociosRecuperar([
+      { planNombre: "A", telefono: "0981", contacto: { veces: 2 } },
+      { planNombre: "A", telefono: "0982", contacto: null },
+    ]);
+    assert.equal(r.conContacto, 1);
+  });
+
   test("sin filas", () => {
     assert.deepEqual(resumirSociosRecuperar([]), {
       total: 0,
       conTelefono: 0,
       conWhatsapp: 0,
+      conContacto: 0,
       porPlan: [],
     });
   });
@@ -143,5 +153,25 @@ describe("armarIngresosPorPlan", () => {
         [33.3, 33333],
       ]
     );
+  });
+});
+
+describe("armarSeguimiento", () => {
+  test("porcentaje de contactados que volvieron a pagar, sin decimales", () => {
+    assert.deepEqual(armarSeguimiento({ dias: 30, contactados: 12, volvieron: 5 }), {
+      dias: 30,
+      contactados: 12,
+      volvieron: 5,
+      porcentaje: 42,
+    });
+  });
+
+  test("sin contactados: porcentaje null", () => {
+    assert.deepEqual(armarSeguimiento({ dias: 30, contactados: 0, volvieron: 0 }), {
+      dias: 30,
+      contactados: 0,
+      volvieron: 0,
+      porcentaje: null,
+    });
   });
 });

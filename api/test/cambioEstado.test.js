@@ -6,6 +6,7 @@ const { test, describe } = require("node:test");
 const assert = require("node:assert/strict");
 const {
   ELIMINADA,
+  debeRegistrar,
   clasificarCambio,
   descripcionCambio,
   detalleCambio,
@@ -72,5 +73,33 @@ describe("descripcionCambio y detalleCambio", () => {
 
   test("sin datos guardados no rompe", () => {
     assert.equal(detalleCambio({ entidad: "RESERVA", entidadId: 5, datos: null }), "");
+  });
+});
+
+describe("debeRegistrar", () => {
+  test("suscripciones: sólo cancelar, suspender, eliminar y salir de esos estados", () => {
+    const r = (antes, despues) => debeRegistrar({ entidad: "SUSCRIPCION", antes, despues });
+    assert.equal(r("A", "C"), true);
+    assert.equal(r("A", "S"), true);
+    assert.equal(r("C", "A"), true);
+    assert.equal(r("S", "V"), true);
+    assert.equal(r("A", ELIMINADA), true);
+    // Vigencia por fechas: ruido, no se guarda.
+    assert.equal(r("A", "V"), false);
+    assert.equal(r("V", "A"), false);
+    assert.equal(r("F", "A"), false);
+  });
+
+  test("reservas: todo cambio a mano (marcar pagada sin cobro también importa)", () => {
+    const r = (antes, despues) => debeRegistrar({ entidad: "RESERVA", antes, despues });
+    assert.equal(r("R", "X"), true);
+    assert.equal(r("R", "P"), true);
+    assert.equal(r("P", "R"), true);
+    assert.equal(r("X", ELIMINADA), true);
+  });
+
+  test("sin cambio no se registra", () => {
+    assert.equal(debeRegistrar({ entidad: "SUSCRIPCION", antes: "C", despues: "C" }), false);
+    assert.equal(debeRegistrar({ entidad: "RESERVA", antes: "R", despues: "R" }), false);
   });
 });
