@@ -524,6 +524,9 @@ export interface ControlCajaUsuario {
   /** faltantes y sobrantes en positivo; diferencia > 0 = faltante. */
   turnos: { cantidad: number; conDiferencia: number; faltantes: number; sobrantes: number };
   anulaciones: { cantidad: number; monto: number };
+  /** Suscripciones y reservas canceladas o eliminadas a mano (monto = el de
+   *  las reservas; una suscripción no tiene). */
+  cancelaciones: { cantidad: number; monto: number };
   correccionesHechas: number;
   /** Correcciones que OTRA persona hizo sobre los turnos de este usuario. */
   correccionesDeOtros: number;
@@ -545,7 +548,7 @@ export interface ControlCajaTurno {
 export interface ControlCajaDetalle {
   fecha: string;
   tipo: string;
-  hechoPor: string;
+  hechoPor: string | null;
   hechoPorNombre: string;
   turnoDe: string | null;
   turnoDeNombre: string | null;
@@ -565,6 +568,7 @@ export interface ControlCajaResponse {
     faltantes: number;
     sobrantes: number;
     anulaciones: number;
+    cancelaciones: number;
     correcciones: number;
     turnos: number;
   };

@@ -1590,7 +1590,7 @@ const ReportesPage: React.FC = () => {
       );
       const t = r.totales;
       doc.text(
-        `Cobrado: Gs. ${formatMiles(t.cobrado)}  |  Turnos: ${t.turnos}  |  Faltantes: Gs. ${formatMiles(t.faltantes)}  |  Sobrantes: Gs. ${formatMiles(t.sobrantes)}  |  Anulaciones: ${t.anulaciones}  |  Correcciones: ${t.correcciones}`,
+        `Cobrado: Gs. ${formatMiles(t.cobrado)}  |  Turnos: ${t.turnos}  |  Faltantes: Gs. ${formatMiles(t.faltantes)}  |  Sobrantes: Gs. ${formatMiles(t.sobrantes)}  |  Anulaciones: ${t.anulaciones}  |  Cancelaciones: ${t.cancelaciones}  |  Correcciones: ${t.correcciones}`,
         14,
         29,
       );
@@ -1611,6 +1611,7 @@ const ReportesPage: React.FC = () => {
             "Faltantes",
             "Sobrantes",
             "Anulaciones",
+            "Cancel.",
             "Correc. hechas",
             "Correc. de otros",
           ],
@@ -1632,6 +1633,7 @@ const ReportesPage: React.FC = () => {
           u.anulaciones.cantidad > 0
             ? `${u.anulaciones.cantidad} (${formatMiles(u.anulaciones.monto)})`
             : "0",
+          String(u.cancelaciones.cantidad),
           String(u.correccionesHechas),
           String(u.correccionesDeOtros),
         ]),
@@ -1641,7 +1643,7 @@ const ReportesPage: React.FC = () => {
         styles: { fontSize: 7.5 },
         margin: { left: 10, right: 10 },
         columnStyles: Object.fromEntries(
-          Array.from({ length: 13 }, (_, i) => [i + 1, derecha]),
+          Array.from({ length: 14 }, (_, i) => [i + 1, derecha]),
         ),
       });
 
@@ -1682,10 +1684,10 @@ const ReportesPage: React.FC = () => {
         y = 16;
       }
       doc.setFontSize(11);
-      doc.text("ANULACIONES Y CORRECCIONES", 14, y);
+      doc.text("ANULACIONES, CANCELACIONES Y CORRECCIONES", 14, y);
       if (r.detalle.length === 0) {
         doc.setFontSize(9);
-        doc.text("No hubo anulaciones ni correcciones de caja en el período.", 14, y + 6);
+        doc.text("No hubo anulaciones, cancelaciones ni correcciones en el período.", 14, y + 6);
         y += 12;
       } else {
         autoTable(doc, {
@@ -1717,7 +1719,8 @@ const ReportesPage: React.FC = () => {
         [
           "Cobrado: ingresos de caja registrados por cada usuario (gimnasio, cantina, cancha y cobros de crédito). Cancha guarda todos los medios juntos. Otros = voucher y crédito.",
           "Faltante/sobrante: diferencia de cada turno al cerrar, la misma del ticket de cierre. Correc. de otros: correcciones que otra persona hizo sobre los turnos de ese usuario.",
-          "Anulaciones: ventas y pagos anulados, y cobros de cancha anulados, por quien anuló. Las anulaciones de reservas y suscripciones no guardan el usuario y no aparecen.",
+          "Anulaciones: ventas y pagos anulados, y cobros de cancha anulados, por quien anuló.",
+          "Cancel.: suscripciones y reservas canceladas o eliminadas, por quien lo hizo (desde el 02/12/2026; antes no se guardaba). Las reactivaciones van en el detalle.",
         ],
         14,
         y,
@@ -2498,7 +2501,7 @@ const ReportesPage: React.FC = () => {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 mb-3">
             {renderCard(
               "Control de caja por usuario",
-              "Por cajero: cobrado por medio, faltantes y sobrantes, anulaciones y correcciones de caja.",
+              "Por cajero: cobrado por medio, faltantes y sobrantes, anulaciones, cancelaciones de suscripciones y reservas, y correcciones de caja.",
               "🕵️",
               "border-indigo-300",
               () => {

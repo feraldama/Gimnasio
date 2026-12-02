@@ -187,6 +187,7 @@ describe("armarControlCaja", () => {
       faltantes: 10000,
       sobrantes: 5000,
       anulaciones: 2,
+      cancelaciones: 0,
       correcciones: 1,
       turnos: 3,
     });
@@ -195,5 +196,56 @@ describe("armarControlCaja", () => {
   test("un usuario sin nombre en la tabla usuario se muestra por su id", () => {
     const r = armarControlCaja({ ...base, usuarios: [] });
     assert.equal(fila(r, "ana").nombre, "ana");
+  });
+});
+
+describe("armarControlCaja: cancelaciones de suscripciones y reservas", () => {
+  const r = armarControlCaja({
+    usuarios: [
+      { usuarioId: "ana", nombre: "Ana" },
+      { usuarioId: "beto", nombre: "Beto" },
+    ],
+    cobros: [],
+    egresos: [],
+    turnos: [],
+    correcciones: [],
+    cambiosEstado: [
+      { usuarioId: "ana", fecha: "2026-11-02 10:00", entidad: "SUSCRIPCION", entidadId: 12, antes: "A", despues: "C",
+        datos: { cliente: "ANA LOPEZ", plan: "MUSCULACION", inicio: "2026-11-01", fin: "2026-11-30" } },
+      { usuarioId: "ana", fecha: "2026-11-03 10:00", entidad: "RESERVA", entidadId: 5, antes: "R", despues: "ELIMINADA",
+        datos: { cliente: "JUAN", cancha: "Cancha 1", fecha: "2026-12-05", horaInicio: "2026-12-05 18:00:00", horaFin: "2026-12-05 19:00:00", monto: 150000 } },
+      { usuarioId: "beto", fecha: "2026-11-04 10:00", entidad: "RESERVA", entidadId: 6, antes: "X", despues: "P",
+        datos: { cliente: "LUIS", cancha: "Cancha 2", fecha: "2026-12-06", horaInicio: "2026-12-06 18:00:00", horaFin: "2026-12-06 19:00:00", monto: 90000 } },
+      // Suspender no es de control: no aparece.
+      { usuarioId: "beto", fecha: "2026-11-05 10:00", entidad: "SUSCRIPCION", entidadId: 13, antes: "A", despues: "S", datos: {} },
+    ],
+  });
+  const fila = (id) => r.usuarios.find((u) => u.usuarioId === id);
+
+  test("cancelaciones y eliminaciones cuentan para quien las hizo, con el monto de la reserva", () => {
+    assert.deepEqual(fila("ana").cancelaciones, { cantidad: 2, monto: 150000 });
+    assert.deepEqual(fila("beto").cancelaciones, { cantidad: 0, monto: 0 });
+    assert.equal(r.totales.cancelaciones, 2);
+  });
+
+  test("no se mezclan con las anulaciones de cobros", () => {
+    assert.deepEqual(fila("ana").anulaciones, { cantidad: 0, monto: 0 });
+  });
+
+  test("el detalle lista cancelación, eliminación y reactivación, no la suspensión", () => {
+    assert.deepEqual(
+      r.detalle.map((d) => [d.tipo, d.hechoPorNombre, d.motivo, d.monto]),
+      [
+        ["Cancelación suscripción #12", "Ana", "ANA LOPEZ · MUSCULACION · 01/11/2026 a 30/11/2026", null],
+        ["Eliminación reserva #5", "Ana", "JUAN · Cancha 1 · 05/12/2026 18:00 a 19:00", 150000],
+        ["Reactivación reserva #6 (a pagada)", "Beto", "LUIS · Cancha 2 · 06/12/2026 18:00 a 19:00", 90000],
+      ]
+    );
+  });
+
+  test("sin cambios de estado: cancelaciones en cero", () => {
+    const v = armarControlCaja({ usuarios: [], cobros: [{ usuarioId: "ana", grupo: 1, cantidad: 1, monto: 1 }], egresos: [], turnos: [], correcciones: [] });
+    assert.deepEqual(v.usuarios[0].cancelaciones, { cantidad: 0, monto: 0 });
+    assert.equal(v.totales.cancelaciones, 0);
   });
 });

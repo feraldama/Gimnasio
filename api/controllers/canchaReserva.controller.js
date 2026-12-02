@@ -1,5 +1,9 @@
 const CanchaReserva = require("../models/canchaReserva.model");
 const db = require("../config/db");
+const {
+  fotosReservaTx,
+  registrarCambioTx,
+} = require("../models/cambioEstado.model");
 const { sendError } = require("../utils/errors");
 const { addDaysLocal } = require("../utils/dateUtils");
 const {
@@ -336,7 +340,11 @@ exports.update = async (req, res) => {
 
   if (!tieneHorario) {
     try {
-      const r = await CanchaReserva.update(req.params.id, req.body);
+      const r = await CanchaReserva.update(
+        req.params.id,
+        req.body,
+        req.user?.id ?? null
+      );
       if (!r) return res.status(404).json({ message: "Reserva no encontrada" });
       return res.json({ success: true, data: r });
     } catch (e) {
@@ -381,20 +389,9 @@ exports.update = async (req, res) => {
     // proteja también la escritura, no sólo el check. Replicamos el build
     // dinámico de columnas del modelo (no podemos llamar al modelo porque
     // usa una conexión nueva del pool, fuera del lock).
-    const cols = [
-      "CanchaId",
-      "ClienteId",
-      "CanchaReservaCliente",
-      "CanchaReservaFecha",
-      "CanchaReservaHoraInicio",
-      "CanchaReservaHoraFin",
-      "CanchaReservaMonto",
-      "CanchaReservaEstado",
-      "CanchaReservaObservacion",
-    ];
     const fields = [];
     const values = [];
-    cols.forEach((c) => {
+    CanchaReserva.COLUMNAS_EDITABLES.forEach((c) => {
       if (req.body[c] !== undefined) {
         fields.push(`${c} = ?`);
         values.push(req.body[c]);
@@ -405,6 +402,14 @@ exports.update = async (req, res) => {
       return res.json({ success: true, data: null });
     }
     values.push(req.params.id);
+    // Foto (y bloqueo) antes de escribir, para el historial de estados.
+    const foto = (await fotosReservaTx(connection, [Number(req.params.id)])).get(
+      Number(req.params.id)
+    );
+    if (!foto) {
+      await connection.rollback();
+      return res.status(404).json({ message: "Reserva no encontrada" });
+    }
     const [updRes] = await connection.query(
       `UPDATE cancha_reserva SET ${fields.join(", ")} WHERE CanchaReservaId = ?`,
       values
@@ -412,6 +417,16 @@ exports.update = async (req, res) => {
     if (!updRes.affectedRows) {
       await connection.rollback();
       return res.status(404).json({ message: "Reserva no encontrada" });
+    }
+    if (req.body.CanchaReservaEstado !== undefined) {
+      await registrarCambioTx(connection, {
+        entidad: "RESERVA",
+        entidadId: Number(req.params.id),
+        antes: foto.estado,
+        despues: req.body.CanchaReservaEstado,
+        usuarioId: req.user?.id ?? null,
+        datos: foto.datos,
+      });
     }
     await connection.commit();
     const r = await CanchaReserva.getById(req.params.id);
@@ -900,7 +915,7 @@ exports.remove = async (req, res) => {
       });
     }
 
-    const ok = await CanchaReserva.delete(reservaId);
+    const ok = await CanchaReserva.delete(reservaId, req.user?.id ?? null);
     if (!ok) return res.status(404).json({ message: "Reserva no encontrada" });
     res.json({ success: true });
   } catch (e) {
@@ -1173,12 +1188,24 @@ exports.cancelarSerie = async (req, res) => {
     if (aCancelar.length > 0) {
       const ids = aCancelar.map((r) => r.CanchaReservaId);
       const placeholders = ids.map(() => "?").join(",");
+      const fotos = await fotosReservaTx(connection, ids.map(Number));
       await connection.query(
         `UPDATE cancha_reserva
          SET CanchaReservaEstado = 'X'
          WHERE CanchaReservaId IN (${placeholders})`,
         ids
       );
+      // Historial: una fila por reserva cancelada, con quién lo hizo.
+      for (const id of ids) {
+        await registrarCambioTx(connection, {
+          entidad: "RESERVA",
+          entidadId: Number(id),
+          antes: "R",
+          despues: "X",
+          usuarioId: req.user?.id ?? null,
+          datos: fotos.get(Number(id))?.datos ?? null,
+        });
+      }
     }
 
     await connection.commit();

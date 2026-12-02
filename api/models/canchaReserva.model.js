@@ -1,5 +1,21 @@
 const db = require("../config/db");
 const { escapeLike } = require("../utils/sql");
+const { fotosReservaTx, registrarCambioTx } = require("./cambioEstado.model");
+const { ELIMINADA } = require("../utils/cambioEstado");
+
+// Columnas que se pueden editar de una reserva (update y el update con
+// horario de canchaReserva.controller).
+const COLUMNAS_EDITABLES = [
+  "CanchaId",
+  "ClienteId",
+  "CanchaReservaCliente",
+  "CanchaReservaFecha",
+  "CanchaReservaHoraInicio",
+  "CanchaReservaHoraFin",
+  "CanchaReservaMonto",
+  "CanchaReservaEstado",
+  "CanchaReservaObservacion",
+];
 
 const CanchaReserva = {
   // Lista con datos del cliente y cancha embebidos. Usado en la tabla principal
@@ -212,53 +228,82 @@ const CanchaReserva = {
     });
   },
 
-  update: (id, data) => {
-    return new Promise((resolve, reject) => {
-      const fields = [];
-      const values = [];
-      const cols = [
-        "CanchaId",
-        "ClienteId",
-        "CanchaReservaCliente",
-        "CanchaReservaFecha",
-        "CanchaReservaHoraInicio",
-        "CanchaReservaHoraFin",
-        "CanchaReservaMonto",
-        "CanchaReservaEstado",
-        "CanchaReservaObservacion",
-      ];
-      cols.forEach((c) => {
-        if (data[c] !== undefined) {
-          fields.push(`${c} = ?`);
-          values.push(data[c]);
-        }
-      });
-      if (fields.length === 0) return resolve(null);
-      values.push(id);
-      db.query(
-        `UPDATE cancha_reserva SET ${fields.join(", ")} WHERE CanchaReservaId = ?`,
-        values,
-        async (err, result) => {
-          if (err) return reject(err);
-          if (result.affectedRows === 0) return resolve(null);
-          const r = await CanchaReserva.getById(id);
-          resolve(r);
-        }
-      );
+  /**
+   * Actualiza sin horario (sin chequeo de superposición). Si el estado
+   * cambia (cancelar, reactivar) queda en el historial con quién lo hizo
+   * (cambioestado, migración 030), en la misma transacción.
+   * @param {string|null} usuarioId  usuario del token
+   */
+  update: async (id, data, usuarioId = null) => {
+    const fields = [];
+    const values = [];
+    COLUMNAS_EDITABLES.forEach((c) => {
+      if (data[c] !== undefined) {
+        fields.push(`${c} = ?`);
+        values.push(data[c]);
+      }
     });
+    if (fields.length === 0) return null;
+    values.push(id);
+    const conn = await db.promise().getConnection();
+    try {
+      await conn.beginTransaction();
+      const foto = (await fotosReservaTx(conn, [Number(id)])).get(Number(id));
+      if (!foto) {
+        await conn.rollback();
+        return null;
+      }
+      await conn.query(
+        `UPDATE cancha_reserva SET ${fields.join(", ")} WHERE CanchaReservaId = ?`,
+        values
+      );
+      if (data.CanchaReservaEstado !== undefined) {
+        await registrarCambioTx(conn, {
+          entidad: "RESERVA",
+          entidadId: Number(id),
+          antes: foto.estado,
+          despues: data.CanchaReservaEstado,
+          usuarioId,
+          datos: foto.datos,
+        });
+      }
+      await conn.commit();
+    } catch (err) {
+      await conn.rollback().catch(() => {});
+      throw err;
+    } finally {
+      conn.release();
+    }
+    return CanchaReserva.getById(id);
   },
 
-  delete: (id) => {
-    return new Promise((resolve, reject) => {
-      db.query(
-        "DELETE FROM cancha_reserva WHERE CanchaReservaId = ?",
-        [id],
-        (err, result) => {
-          if (err) return reject(err);
-          resolve(result.affectedRows > 0);
-        }
-      );
-    });
+  /** Borra la reserva y deja en el historial quién y qué se borró. */
+  delete: async (id, usuarioId = null) => {
+    const conn = await db.promise().getConnection();
+    try {
+      await conn.beginTransaction();
+      const foto = (await fotosReservaTx(conn, [Number(id)])).get(Number(id));
+      if (!foto) {
+        await conn.rollback();
+        return false;
+      }
+      await conn.query("DELETE FROM cancha_reserva WHERE CanchaReservaId = ?", [id]);
+      await registrarCambioTx(conn, {
+        entidad: "RESERVA",
+        entidadId: Number(id),
+        antes: foto.estado,
+        despues: ELIMINADA,
+        usuarioId,
+        datos: foto.datos,
+      });
+      await conn.commit();
+      return true;
+    } catch (err) {
+      await conn.rollback().catch(() => {});
+      throw err;
+    } finally {
+      conn.release();
+    }
   },
 
   // Agrupa ingresos PAGADOS por dia del mes para el reporte diario de Cancha.
@@ -283,5 +328,7 @@ const CanchaReserva = {
     });
   },
 };
+
+CanchaReserva.COLUMNAS_EDITABLES = COLUMNAS_EDITABLES;
 
 module.exports = CanchaReserva;

@@ -58,7 +58,11 @@ exports.create = async (req, res) => {
 
 exports.update = async (req, res) => {
   try {
-    const suscripcion = await Suscripcion.update(req.params.id, req.body);
+    const suscripcion = await Suscripcion.update(
+      req.params.id,
+      req.body,
+      req.user?.id ?? null
+    );
     if (!suscripcion) {
       return res.status(404).json({ message: "Suscripción no encontrada" });
     }
@@ -73,7 +77,7 @@ exports.update = async (req, res) => {
 
 exports.delete = async (req, res) => {
   try {
-    const success = await Suscripcion.delete(req.params.id);
+    const success = await Suscripcion.delete(req.params.id, req.user?.id ?? null);
     if (!success) {
       return res.status(404).json({ message: "Suscripción no encontrada" });
     }

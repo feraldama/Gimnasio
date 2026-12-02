@@ -16,14 +16,24 @@
 //                   - egresos que revierten un cobro: grupo 10 (ANULACION
 //                     COBRO CANCHA) o marcados con AnulaPagoId (pagos viejos
 //                     sin vínculo a caja). Esos no dejan correccioncaja.
-//                 Los cambios de estado de reservas ('X') y suscripciones
-//                 ('C') no guardan quién los hizo y no pueden entrar.
+//   CANCELACIONES Suscripciones y reservas canceladas o eliminadas a mano,
+//                 por quien lo hizo (tabla cambioestado, migración 030; ver
+//                 utils/cambioEstado.js). Van aparte de las anulaciones: no
+//                 mueven caja. Las reactivaciones van sólo al detalle. Lo
+//                 anterior a la migración 030 no guardaba el usuario.
 //   TURNOS        Cierres del período con su diferencia al cerrar (> 0
 //                 faltante, < 0 sobrante): la guardada al cerrar (migración
 //                 026) o la reconstruida igual que el ticket de cierre
 //                 (diferenciaAlCerrar).
 //   CORRECCIONES  correccioncaja salvo ANULAR, por quien la hizo. Además, por
 //                 dueño del turno, las que hizo OTRA persona sobre sus turnos.
+
+const {
+  clasificarCambio,
+  descripcionCambio,
+  detalleCambio,
+  montoCambio,
+} = require("./cambioEstado");
 
 const MEDIOS = {
   1: "efectivo",
@@ -121,6 +131,7 @@ const vacio = (usuarioId, nombre) => ({
   gastos: { cantidad: 0, monto: 0 },
   turnos: { cantidad: 0, conDiferencia: 0, faltantes: 0, sobrantes: 0 },
   anulaciones: { cantidad: 0, monto: 0 },
+  cancelaciones: { cantidad: 0, monto: 0 },
   correccionesHechas: 0,
   correccionesDeOtros: 0,
 });
@@ -132,9 +143,10 @@ const vacio = (usuarioId, nombre) => ({
  *   egresos: Array<{id:number, usuarioId:string, fecha:string, TipoGastoGrupoId:number, Detalle:string, monto:number}>,
  *   turnos: Array<{usuarioId:string, aperturaId:number, cierreId:number, cierreFecha:string, caja:string, declarado:number, diferencia:number, correccionesPosteriores:number}>,
  *   correcciones: Array<object>,  // filas de correccioncaja + id, fecha, usuarioId, duenoTurno
+ *   cambiosEstado?: Array<{usuarioId:string|null, fecha:string, entidad:string, entidadId:number, antes:string|null, despues:string, datos:object|null}>,
  * }} datos
  */
-function armarControlCaja({ usuarios, cobros, egresos, turnos, correcciones }) {
+function armarControlCaja({ usuarios, cobros, egresos, turnos, correcciones, cambiosEstado }) {
   const nombres = new Map((usuarios || []).map((u) => [String(u.usuarioId), u.nombre]));
   const nombreDe = (id) => (id == null ? null : nombres.get(String(id)) || String(id));
   const filas = new Map();
@@ -208,6 +220,30 @@ function armarControlCaja({ usuarios, cobros, egresos, turnos, correcciones }) {
     });
   }
 
+  for (const c of cambiosEstado || []) {
+    const tipo = clasificarCambio(c);
+    if (!tipo) continue;
+    const monto = montoCambio(c);
+    if (c.usuarioId != null) {
+      // Quien sólo reactiva también aparece en la tabla por usuario.
+      const f = de(c.usuarioId);
+      if (tipo !== "REACTIVACION") {
+        f.cancelaciones.cantidad += 1;
+        f.cancelaciones.monto += monto || 0;
+      }
+    }
+    detalle.push({
+      fecha: c.fecha,
+      tipo: descripcionCambio(c),
+      hechoPor: c.usuarioId == null ? null : String(c.usuarioId),
+      hechoPorNombre: c.usuarioId == null ? "(sin usuario)" : nombreDe(c.usuarioId),
+      turnoDe: null,
+      turnoDeNombre: null,
+      motivo: detalleCambio(c),
+      monto,
+    });
+  }
+
   const lista = [...filas.values()].sort(
     (a, b) => b.cobros.total - a.cobros.total || a.nombre.localeCompare(b.nombre)
   );
@@ -230,6 +266,7 @@ function armarControlCaja({ usuarios, cobros, egresos, turnos, correcciones }) {
       faltantes: suma((u) => u.turnos.faltantes),
       sobrantes: suma((u) => u.turnos.sobrantes),
       anulaciones: suma((u) => u.anulaciones.cantidad),
+      cancelaciones: suma((u) => u.cancelaciones.cantidad),
       correcciones: suma((u) => u.correccionesHechas),
       turnos: suma((u) => u.turnos.cantidad),
     },

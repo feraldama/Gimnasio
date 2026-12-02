@@ -2,6 +2,8 @@ const db = require("../config/db");
 const { todayLocalISO, addDaysLocal } = require("../utils/dateUtils");
 const { escapeLike } = require("../utils/sql");
 const { calcularEstadoPorFechas } = require("../utils/suscripcionEstado");
+const { fotosSuscripcionTx, registrarCambioTx } = require("./cambioEstado.model");
+const { ELIMINADA } = require("../utils/cambioEstado");
 
 /**
  * Recalcula el estado de VIGENCIA al vuelo a partir de las fechas, en lugar de
@@ -210,62 +212,100 @@ const Suscripcion = {
     });
   },
 
-  update: (id, suscripcionData) => {
-    return new Promise((resolve, reject) => {
-      // Si vino estado manual (CANCELADA/SUSPENDIDA) se respeta; si no, se recalcula.
-      const estado =
-        suscripcionData.SuscripcionEstado ||
-        calcularEstadoPorFechas(
-          suscripcionData.SuscripcionFechaInicio,
-          suscripcionData.SuscripcionFechaFin
-        );
-      // SuscripcionClasesRestantes ahora es editable. Si llega `undefined`
-      // (formularios que no lo manejan), usamos COALESCE en SQL para no
-      // sobrescribir el cupo existente con NULL. Si llega un número, se
-      // respeta (permite al operador corregir errores de carga).
-      const clasesParam =
-        suscripcionData.SuscripcionClasesRestantes === undefined
-          ? null
-          : Number(suscripcionData.SuscripcionClasesRestantes);
-      const query = `
-        UPDATE suscripcion
-        SET ClienteId = ?,
-            PlanId = ?,
-            SuscripcionFechaInicio = ?,
-            SuscripcionFechaFin = ?,
-            SuscripcionEstado = ?,
-            SuscripcionClasesRestantes = COALESCE(?, SuscripcionClasesRestantes)
-        WHERE SuscripcionId = ?`;
-      const values = [
-        suscripcionData.ClienteId,
-        suscripcionData.PlanId,
+  /**
+   * Actualiza la suscripción. Si el estado cambia (cancelar, reactivar,
+   * suspender) queda en el historial con quién lo hizo (cambioestado,
+   * migración 030), en la misma transacción.
+   * @param {string|null} usuarioId  usuario del token
+   */
+  update: async (id, suscripcionData, usuarioId = null) => {
+    // Si vino estado manual (CANCELADA/SUSPENDIDA) se respeta; si no, se recalcula.
+    const estado =
+      suscripcionData.SuscripcionEstado ||
+      calcularEstadoPorFechas(
         suscripcionData.SuscripcionFechaInicio,
-        suscripcionData.SuscripcionFechaFin,
-        estado,
-        clasesParam,
-        id,
-      ];
-      db.query(query, values, (err, result) => {
-        if (err) return reject(err);
-        if (result.affectedRows === 0) return resolve(null);
-        Suscripcion.getById(id)
-          .then((suscripcion) => resolve(suscripcion))
-          .catch((error) => reject(error));
+        suscripcionData.SuscripcionFechaFin
+      );
+    // SuscripcionClasesRestantes ahora es editable. Si llega `undefined`
+    // (formularios que no lo manejan), usamos COALESCE en SQL para no
+    // sobrescribir el cupo existente con NULL. Si llega un número, se
+    // respeta (permite al operador corregir errores de carga).
+    const clasesParam =
+      suscripcionData.SuscripcionClasesRestantes === undefined
+        ? null
+        : Number(suscripcionData.SuscripcionClasesRestantes);
+    const conn = await db.promise().getConnection();
+    try {
+      await conn.beginTransaction();
+      const foto = (await fotosSuscripcionTx(conn, [Number(id)])).get(Number(id));
+      if (!foto) {
+        await conn.rollback();
+        return null;
+      }
+      await conn.query(
+        `UPDATE suscripcion
+            SET ClienteId = ?,
+                PlanId = ?,
+                SuscripcionFechaInicio = ?,
+                SuscripcionFechaFin = ?,
+                SuscripcionEstado = ?,
+                SuscripcionClasesRestantes = COALESCE(?, SuscripcionClasesRestantes)
+          WHERE SuscripcionId = ?`,
+        [
+          suscripcionData.ClienteId,
+          suscripcionData.PlanId,
+          suscripcionData.SuscripcionFechaInicio,
+          suscripcionData.SuscripcionFechaFin,
+          estado,
+          clasesParam,
+          id,
+        ]
+      );
+      await registrarCambioTx(conn, {
+        entidad: "SUSCRIPCION",
+        entidadId: Number(id),
+        antes: foto.estado,
+        despues: estado,
+        usuarioId,
+        datos: foto.datos,
       });
-    });
+      await conn.commit();
+    } catch (err) {
+      await conn.rollback().catch(() => {});
+      throw err;
+    } finally {
+      conn.release();
+    }
+    return Suscripcion.getById(id);
   },
 
-  delete: (id) => {
-    return new Promise((resolve, reject) => {
-      db.query(
-        "DELETE FROM suscripcion WHERE SuscripcionId = ?",
-        [id],
-        (err, result) => {
-          if (err) return reject(err);
-          resolve(result.affectedRows > 0);
-        },
-      );
-    });
+  /** Borra la suscripción y deja en el historial quién y qué se borró. */
+  delete: async (id, usuarioId = null) => {
+    const conn = await db.promise().getConnection();
+    try {
+      await conn.beginTransaction();
+      const foto = (await fotosSuscripcionTx(conn, [Number(id)])).get(Number(id));
+      if (!foto) {
+        await conn.rollback();
+        return false;
+      }
+      await conn.query("DELETE FROM suscripcion WHERE SuscripcionId = ?", [id]);
+      await registrarCambioTx(conn, {
+        entidad: "SUSCRIPCION",
+        entidadId: Number(id),
+        antes: foto.estado,
+        despues: ELIMINADA,
+        usuarioId,
+        datos: foto.datos,
+      });
+      await conn.commit();
+      return true;
+    } catch (err) {
+      await conn.rollback().catch(() => {});
+      throw err;
+    } finally {
+      conn.release();
+    }
   },
 
   getAllPaginated: (

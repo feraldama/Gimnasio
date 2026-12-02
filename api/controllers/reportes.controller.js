@@ -36,6 +36,7 @@ const {
 } = require("../utils/sociosRecuperar");
 const { armarIngresosPorPlan } = require("../utils/ingresosPorPlan");
 const { numeroWhatsApp } = require("../utils/whatsapp");
+const CambioEstado = require("../models/cambioEstado.model");
 const {
   diaOperativoDe,
   obtenerHoraCorte,
@@ -445,7 +446,7 @@ exports.cajaControlUsuarios = async (req, res) => {
     const diaCaja = sqlDiaOperativo("r.RegistroDiarioCajaFecha", horaCorte);
     const diaCorreccion = sqlDiaOperativo("c.CorreccionCajaFecha", horaCorte);
 
-    const [usuarios, cobros, egresos, cierres, correcciones] = await Promise.all([
+    const [usuarios, cobros, egresos, cierres, correcciones, cambiosEstado] = await Promise.all([
       consultar(
         `SELECT UsuarioId AS usuario_id,
                 TRIM(UsuarioNombre || ' ' || UsuarioApellido) AS nombre
@@ -502,6 +503,9 @@ exports.cajaControlUsuarios = async (req, res) => {
           ORDER BY c.CorreccionCajaId`,
         [desde, hasta]
       ),
+      // Cancelaciones, eliminaciones y reactivaciones de suscripciones y
+      // reservas, con quién las hizo (migración 030).
+      CambioEstado.cambiosEnRango(desde, hasta, horaCorte),
     ]);
 
     // Diferencia al cerrar de cada turno, igual que el ticket de cierre:
@@ -563,6 +567,7 @@ exports.cajaControlUsuarios = async (req, res) => {
           monto: Number(r.monto),
         })),
         turnos,
+        cambiosEstado,
         correcciones: correcciones.map((c) => ({
           ...c,
           id: Number(c.CorreccionCajaId),
