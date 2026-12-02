@@ -1,9 +1,10 @@
 // Contactos con socios para recuperar (tabla contactosocio, migración 031).
 //
-// REGLA: el contacto que cuenta para un socio de la lista es el POSTERIOR a
-// su último vencimiento (contactosociofecha::date > fin de su última
-// cobertura). Un contacto de una baja anterior, que ya se recuperó, no
-// cuenta para la baja actual. sqlUltimoContacto la aplica igual en la lista
+// REGLA: el contacto que cuenta para un socio de la lista es el de su último
+// vencimiento en adelante (contactosociofecha::date >= fin de su última
+// cobertura; el mismo día del vencimiento también, para la lista con 0
+// días). Un contacto de una baja anterior, que ya se recuperó, no cuenta
+// para la baja actual. sqlUltimoContacto la aplica igual en la lista
 // y en la respuesta al registrar un contacto.
 //
 // Los alias llevan prefijo contacto_ porque config/db.js renombra los que
@@ -27,7 +28,7 @@ function sqlUltimoContacto(cliente, fin) {
     LEFT JOIN LATERAL (
       SELECT COUNT(*)::int AS contacto_veces
         FROM contactosocio cs
-       WHERE cs.ClienteId = ${cliente} AND cs.ContactoSocioFecha::date > ${fin}
+       WHERE cs.ClienteId = ${cliente} AND cs.ContactoSocioFecha::date >= ${fin}
     ) kv ON true
     LEFT JOIN LATERAL (
       SELECT to_char(cs.ContactoSocioFecha, 'YYYY-MM-DD HH24:MI') AS contacto_fecha,
@@ -35,7 +36,7 @@ function sqlUltimoContacto(cliente, fin) {
              TRIM(COALESCE(us.UsuarioNombre, '') || ' ' || COALESCE(us.UsuarioApellido, '')) AS contacto_usuario_nombre
         FROM contactosocio cs
         LEFT JOIN usuario us ON us.UsuarioId = cs.UsuarioId
-       WHERE cs.ClienteId = ${cliente} AND cs.ContactoSocioFecha::date > ${fin}
+       WHERE cs.ClienteId = ${cliente} AND cs.ContactoSocioFecha::date >= ${fin}
        ORDER BY cs.ContactoSocioFecha DESC, cs.ContactoSocioId DESC
        LIMIT 1
     ) ku ON true`;
@@ -54,12 +55,15 @@ function contactoDeFila(f) {
 }
 
 /**
- * Registra que `usuarioId` le escribió al cliente y devuelve su contacto
- * actual (para mostrarlo). null si el cliente no existe.
+ * Registra que `usuarioId` le escribió al cliente.
+ * @returns {Promise<{existe: false} | {existe: true, contacto: object|null}>}
+ *   contacto es el que se muestra en la lista; null si ya no cuenta (por
+ *   ejemplo, renovó entre que se cargó la lista y el click: el contacto
+ *   igual queda guardado).
  */
 async function registrar(clienteId, usuarioId) {
   const existe = await consultar("SELECT 1 FROM clientes WHERE ClienteId = ?", [clienteId]);
-  if (!existe.length) return null;
+  if (!existe.length) return { existe: false };
   await consultar(
     "INSERT INTO contactosocio (ClienteId, UsuarioId) VALUES (?, ?)",
     [clienteId, usuarioId ?? null]
@@ -73,7 +77,7 @@ async function registrar(clienteId, usuarioId) {
        ${sqlUltimoContacto("b.cliente_id", "b.fin")}`,
     [clienteId, clienteId]
   );
-  return contactoDeFila(f);
+  return { existe: true, contacto: contactoDeFila(f) };
 }
 
 /**

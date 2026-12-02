@@ -165,6 +165,40 @@ describe(
       assert.equal(fila(r, vuelve), undefined);
     });
 
+    test("el contacto del mismo día del vencimiento cuenta (lista con 0 días)", async () => {
+      const c = await socioVencido("vence hoy", 0);
+      const r = await contactar(c);
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      assert.equal(r.body.contacto.veces, 1);
+      const l = await llamar(ctrl.gimnasioSociosRecuperar, { query: { diasDesde: "0", diasHasta: "60" } });
+      assert.equal(fila(l, c).contacto.veces, 1);
+    });
+
+    test("si renovó antes del click: se guarda, responde 201 sin contacto para mostrar", async () => {
+      const c = await socioVencido("renovo", 10);
+      const s = (
+        await q(
+          `INSERT INTO suscripcion (ClienteId, PlanId, SuscripcionFechaInicio,
+              SuscripcionFechaFin, SuscripcionEstado, SuscripcionClasesRestantes)
+           VALUES (?, ?, ?, ?, 'A', 0)`,
+          [c, ids.plan, hoy, addDaysLocal(hoy, 30)]
+        )
+      ).insertId;
+      ids.suscripciones.push(s);
+      const r = await contactar(c);
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      assert.equal(r.body.contacto, null);
+      const n = await q("SELECT COUNT(*)::int AS n FROM contactosocio WHERE ClienteId = ?", [c]);
+      assert.equal(n[0].n, 1);
+    });
+
+    test("id inválido: 400", async () => {
+      for (const id of ["abc", "1e3", "0x10", "0", "-5"]) {
+        const r = await contactar(id);
+        assert.equal(r.status, 400, id);
+      }
+    });
+
     test("cliente inexistente: 404 y nada guardado", async () => {
       const r = await contactar(999999999);
       assert.equal(r.status, 404);

@@ -486,13 +486,18 @@ export const getSociosRecuperar = (diasDesde: number, diasHasta: number) =>
     "Error al obtener socios para recuperar"
   );
 
-/** Registra que el usuario le escribió por WhatsApp a un socio de la lista. */
-export async function registrarContactoSocio(clienteId: number): Promise<ContactoSocio> {
+/**
+ * Registra que el usuario le escribió por WhatsApp a un socio de la lista.
+ * null: quedó guardado pero ya no cuenta para la lista (renovó mientras tanto).
+ */
+export async function registrarContactoSocio(
+  clienteId: number,
+): Promise<ContactoSocio | null> {
   try {
     const r = await api.post(
       `/reportes/gimnasio/socios-recuperar/${clienteId}/contacto`,
     );
-    return (r.data as { contacto: ContactoSocio }).contacto;
+    return (r.data as { contacto: ContactoSocio | null }).contacto;
   } catch (e) {
     const ax = e as AxiosError<{ error?: string; message?: string }>;
     const data = ax.response?.data;

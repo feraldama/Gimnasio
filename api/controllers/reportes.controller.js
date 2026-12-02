@@ -424,13 +424,15 @@ exports.gimnasioSociosRecuperar = async (req, res) => {
 // (al tocar el botón). Devuelve su contacto actual para mostrarlo.
 exports.gimnasioContactarSocio = async (req, res) => {
   try {
-    const clienteId = Number(req.params.clienteId);
-    if (!Number.isInteger(clienteId) || clienteId <= 0) {
+    const texto = String(req.params.clienteId ?? "");
+    const clienteId = Number(texto);
+    if (!/^\d+$/.test(texto) || clienteId <= 0 || clienteId > 2147483647) {
       return res.status(400).json({ error: "Cliente inválido" });
     }
-    const contacto = await ContactoSocio.registrar(clienteId, req.user?.id ?? null);
-    if (!contacto) return res.status(404).json({ error: "Cliente no encontrado" });
-    res.status(201).json({ contacto });
+    const r = await ContactoSocio.registrar(clienteId, req.user?.id ?? null);
+    if (!r.existe) return res.status(404).json({ error: "Cliente no encontrado" });
+    // contacto null: quedó guardado pero ya no cuenta para la lista (renovó).
+    res.status(201).json({ contacto: r.contacto });
   } catch (e) {
     sendError(res, e, 500);
   }

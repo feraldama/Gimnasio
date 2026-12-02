@@ -33,7 +33,10 @@ export default function ListaRecuperar({
 
   const registrar = (clienteId: number) => {
     registrarContactoSocio(clienteId)
-      .then((c) => setContactos((prev) => new Map(prev).set(clienteId, c)))
+      .then((c) => {
+        setErrorContacto(null);
+        if (c) setContactos((prev) => new Map(prev).set(clienteId, c));
+      })
       .catch((e: { message?: string }) =>
         setErrorContacto(e?.message || "No se pudo registrar el contacto"),
       );
