@@ -43,6 +43,8 @@ import {
   type ReporteHeatmapResponse,
 } from "../../services/reportes.service";
 import { formatMiles, formatMilesCompact } from "../../utils/utils";
+import { generarPDFSociosACorregir } from "../../utils/pdfSociosACorregir";
+import Swal from "sweetalert2";
 import {
   getCanchasActivas,
   type Cancha,
@@ -407,15 +409,29 @@ export default function ReportesGraficosPage() {
               <summary className="cursor-pointer text-sm font-medium text-slate-700">
                 Socios activos con datos a corregir ({perfil.aCorregir.length})
               </summary>
-              <p className="mt-2 text-xs text-slate-500">
-                Completar en la ficha del cliente. Una fecha de nacimiento de
-                este año o de hace menos de 10 años es casi seguro un error de carga.
-              </p>
+              <div className="mt-2 flex flex-wrap items-start justify-between gap-2">
+                <p className="text-xs text-slate-500 max-w-xl">
+                  Completar en Clientes → Editar (buscar por nombre o cédula). Una fecha de nacimiento de
+                  este año o de hace menos de 10 años es casi seguro un error de carga.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    generarPDFSociosACorregir(perfil).catch(() =>
+                      Swal.fire("Error", "No se pudo generar el PDF", "error"),
+                    );
+                  }}
+                  className="shrink-0 text-xs font-semibold px-3 py-1.5 rounded-md border border-slate-300 text-slate-700 hover:bg-slate-50"
+                >
+                  Descargar lista (PDF)
+                </button>
+              </div>
               <div className="mt-2 max-h-80 overflow-auto">
                 <table className="min-w-full text-sm">
                   <thead>
                     <tr className="border-b border-slate-200 text-left text-xs uppercase tracking-wider text-slate-500">
                       <th className="py-2 pr-3">Socio</th>
+                      <th className="py-2 pr-3">Cédula</th>
                       <th className="py-2 pr-3">Teléfono</th>
                       <th className="py-2">Qué falta</th>
                     </tr>
@@ -424,6 +440,7 @@ export default function ReportesGraficosPage() {
                     {perfil.aCorregir.map((s) => (
                       <tr key={s.clienteId} className="border-b border-slate-100 last:border-0">
                         <td className="py-1.5 pr-3 text-slate-800">{s.nombre}</td>
+                        <td className="py-1.5 pr-3 whitespace-nowrap tabular-nums">{s.ci || "—"}</td>
                         <td className="py-1.5 pr-3 whitespace-nowrap">{s.telefono || "—"}</td>
                         <td className="py-1.5 text-slate-600">{s.problemas.join(", ")}</td>
                       </tr>

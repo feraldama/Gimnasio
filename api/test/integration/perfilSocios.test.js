@@ -60,8 +60,8 @@ describe(
       const r = await q(
         `INSERT INTO clientes (ClienteRUC, ClienteNombre, ClienteTipo, ClienteSexo,
             ClienteFechaNacimiento, ClienteTelefono)
-         VALUES ('', ?, 'MI', ?, ?, '0981000000')`,
-        [`TEST-PERFIL ${clave}`, sexo, nacimiento]
+         VALUES ('99900' || ?, ?, 'MI', ?, ?, '0981000000')`,
+        [String(Object.keys(ids).length), `TEST-PERFIL ${clave}`, sexo, nacimiento]
       );
       ids[clave] = r.insertId;
       return r.insertId;
@@ -138,6 +138,7 @@ describe(
       assert.equal(m.sexo, "f");
       assert.equal(m.fechaNacimiento, nac30);
       assert.equal(m.telefono, "0981000000");
+      assert.equal(m.ci, "999000");
       assert.equal(m.nombre, "TEST-PERFIL mujer");
     });
 

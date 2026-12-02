@@ -35,6 +35,7 @@ const {
   resumirSociosRecuperar,
 } = require("../utils/sociosRecuperar");
 const { armarIngresosPorPlan } = require("../utils/ingresosPorPlan");
+const { numeroWhatsApp } = require("../utils/whatsapp");
 const {
   diaOperativoDe,
   obtenerHoraCorte,
@@ -388,6 +389,7 @@ exports.gimnasioSociosRecuperar = async (req, res) => {
       nombre: f.nombre || "",
       apellido: f.apellido || "",
       telefono: f.telefono || "",
+      whatsapp: numeroWhatsApp(f.telefono),
       planNombre: f.plan_nombre,
       fechaVencimiento: f.fecha_vencimiento,
       diasSinPlan: Number(f.dias_sin_plan),

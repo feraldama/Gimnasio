@@ -439,6 +439,8 @@ export interface SocioRecuperarRow {
   nombre: string;
   apellido: string;
   telefono: string;
+  /** Celular en formato internacional para wa.me; null si no es celular. */
+  whatsapp: string | null;
   planNombre: string;
   fechaVencimiento: string;
   diasSinPlan: number;
@@ -454,6 +456,7 @@ export interface SociosRecuperarResponse {
   resumen: {
     total: number;
     conTelefono: number;
+    conWhatsapp: number;
     porPlan: { planNombre: string; cantidad: number }[];
   };
 }
@@ -600,6 +603,8 @@ export interface ReportePerfilSociosResponse {
     clienteId: number;
     nombre: string;
     telefono: string;
+    /** Cédula: distingue a dos socios con el mismo nombre. */
+    ci: string;
     problemas: string[];
   }[];
 }

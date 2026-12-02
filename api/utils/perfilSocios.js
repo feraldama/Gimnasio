@@ -76,7 +76,7 @@ const ddmmaaaa = (iso) => {
 const filaVacia = (extra) => ({ ...extra, F: 0, M: 0, sinDato: 0, total: 0 });
 
 /**
- * @param {{ socios: Array<{clienteId:number, nombre:string, telefono:string,
+ * @param {{ socios: Array<{clienteId:number, nombre:string, telefono:string, ci:string,
  *   sexo:string, fechaNacimiento:string|null, planes:string[]}>,
  *   fechaCorte: string }} args
  */
@@ -116,6 +116,7 @@ function armarPerfil({ socios, fechaCorte }) {
         clienteId: s.clienteId,
         nombre: s.nombre,
         telefono: s.telefono || "",
+        ci: s.ci || "",
         problemas,
       });
     }

@@ -136,7 +136,16 @@ describe(
         assert.equal(f.diasSinPlan, 10);
         assert.equal(f.fechaVencimiento, hace(10));
         assert.equal(f.telefono, "0981123456");
+        assert.equal(f.whatsapp, "595981123456");
         assert.equal(f.planNombre, "TEST-GER rec-a");
+      });
+
+      test("sin celular válido no hay WhatsApp", async () => {
+        const plan = await nuevoPlan("rec-wa");
+        const c = await nuevoCliente("linea baja", "021123456");
+        await suscribir(c, plan, hace(40), hace(10));
+        const r = await pedir();
+        assert.equal(r.mios[0].whatsapp, null);
       });
 
       test("no entra quien ya renovó (tiene plan vigente o futuro)", async () => {

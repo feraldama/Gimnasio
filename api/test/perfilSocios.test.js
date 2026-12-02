@@ -75,6 +75,7 @@ describe("armarPerfil", () => {
     clienteId: id,
     nombre: o.nombre || `Socio ${id}`,
     telefono: o.telefono || "",
+    ci: o.ci || "",
     sexo,
     fechaNacimiento: nac,
     planes,
@@ -84,7 +85,7 @@ describe("armarPerfil", () => {
     socio(2, "m", "1990-01-01"), // 36 → 35 a 44
     socio(3, "f", "2005-05-05", ["COMBO", "MUSCULACION"]), // 21 → 18 a 24
     socio(4, "", "1900-01-01"), // sin sexo, sin fecha
-    socio(5, "m", "2026-03-01", ["DIARIO"], { nombre: "Ana", telefono: "0981" }), // inválida
+    socio(5, "m", "2026-03-01", ["DIARIO"], { nombre: "Ana", telefono: "0981", ci: "1234567" }), // inválida
   ];
   const r = () => armarPerfil({ socios, fechaCorte: "2026-11-30" });
 
@@ -126,6 +127,9 @@ describe("armarPerfil", () => {
       ]
     );
     assert.equal(r().aCorregir[0].telefono, "0981");
+    // La cédula distingue a dos socios con el mismo nombre al buscarlos.
+    assert.equal(r().aCorregir[0].ci, "1234567");
+    assert.equal(r().aCorregir[1].ci, "");
     assert.equal(r().conDatosCompletos, 3);
   });
 

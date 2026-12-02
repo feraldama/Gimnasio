@@ -3,6 +3,7 @@ import { useFocusTrap } from "../../hooks/useFocusTrap";
 import { usePermiso } from "../../hooks/usePermiso";
 import BotonTicketCierre from "../../components/common/Button/BotonTicketCierre";
 import { PermissionDenied } from "../../components/common/ui";
+import ListaRecuperar from "../../components/reportes/ListaRecuperar";
 import { loadPdf } from "../../utils/lazyPdf";
 import api from "../../services/api";
 import { formatMiles, formatDateLocal, todayLocalISO } from "../../utils/utils";
@@ -281,6 +282,11 @@ const ReportesPage: React.FC = () => {
   // Socios para recuperar (vencidos sin renovar)
   const [diasDesdeRecuperar, setDiasDesdeRecuperar] = useState(1);
   const [diasHastaRecuperar, setDiasHastaRecuperar] = useState(60);
+  // Lista en pantalla para contactar por WhatsApp (rango con que se pidió).
+  const [listaRecuperar, setListaRecuperar] = useState<{
+    desde: number;
+    hasta: number;
+  } | null>(null);
 
   // Ingresos por plan
   const [fechaDesdePlan, setFechaDesdePlan] = useState(
@@ -1405,7 +1411,7 @@ const ReportesPage: React.FC = () => {
       y += 6;
       doc.setFontSize(10);
       doc.text(
-        `Total: ${r.resumen.total}  |  Con teléfono: ${r.resumen.conTelefono}  |  Sin teléfono: ${r.resumen.total - r.resumen.conTelefono}`,
+        `Total: ${r.resumen.total}  |  Con teléfono: ${r.resumen.conTelefono} (${r.resumen.conWhatsapp} con celular para WhatsApp)  |  Sin teléfono: ${r.resumen.total - r.resumen.conTelefono}`,
         14,
         y,
       );
@@ -2372,6 +2378,7 @@ const ReportesPage: React.FC = () => {
               "border-amber-300",
               () => {
                 setError(null);
+                setListaRecuperar(null);
                 setReporteActivo("recuperar");
               },
             )}
@@ -2850,7 +2857,11 @@ const ReportesPage: React.FC = () => {
             role="dialog"
             aria-modal="true"
             aria-labelledby="reporte-modal-title"
-            className="bg-white rounded-lg shadow-xl max-w-lg w-full p-6"
+            className={`bg-white rounded-lg shadow-xl w-full p-6 ${
+              reporteActivo === "recuperar" && listaRecuperar
+                ? "max-w-2xl"
+                : "max-w-lg"
+            }`}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex justify-between items-start mb-4">
@@ -2891,11 +2902,12 @@ const ReportesPage: React.FC = () => {
                       min={0}
                       max={365}
                       value={diasDesdeRecuperar}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        setListaRecuperar(null);
                         setDiasDesdeRecuperar(
                           Math.min(365, Math.max(0, parseInt(e.target.value, 10) || 0)),
-                        )
-                      }
+                        );
+                      }}
                       aria-label="Mínimo de días vencido"
                       className="w-20 px-3 py-1.5 border border-slate-300 rounded-md text-sm"
                       disabled={loading}
@@ -2906,11 +2918,12 @@ const ReportesPage: React.FC = () => {
                       min={0}
                       max={365}
                       value={diasHastaRecuperar}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        setListaRecuperar(null);
                         setDiasHastaRecuperar(
                           Math.min(365, Math.max(0, parseInt(e.target.value, 10) || 0)),
-                        )
-                      }
+                        );
+                      }}
                       aria-label="Máximo de días vencido"
                       className="w-20 px-3 py-1.5 border border-slate-300 rounded-md text-sm"
                       disabled={loading}
@@ -2922,13 +2935,38 @@ const ReportesPage: React.FC = () => {
                     recientes primero.
                   </p>
                 </div>
-                <button
-                  onClick={handleGenerarReporteSociosRecuperar}
-                  disabled={loading}
-                  className="w-full bg-amber-600 hover:bg-amber-700 text-white font-semibold py-2 rounded-md shadow-sm transition disabled:opacity-50"
-                >
-                  {loading ? "Generando…" : "Generar PDF"}
-                </button>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    onClick={() => {
+                      if (diasDesdeRecuperar > diasHastaRecuperar) {
+                        setError("El mínimo de días no puede ser mayor que el máximo");
+                        return;
+                      }
+                      setError(null);
+                      setListaRecuperar({
+                        desde: diasDesdeRecuperar,
+                        hasta: diasHastaRecuperar,
+                      });
+                    }}
+                    disabled={loading}
+                    className="w-full border border-amber-600 text-amber-700 hover:bg-amber-50 font-semibold py-2 rounded-md transition disabled:opacity-50"
+                  >
+                    Ver lista para contactar
+                  </button>
+                  <button
+                    onClick={handleGenerarReporteSociosRecuperar}
+                    disabled={loading}
+                    className="w-full bg-amber-600 hover:bg-amber-700 text-white font-semibold py-2 rounded-md shadow-sm transition disabled:opacity-50"
+                  >
+                    {loading ? "Generando…" : "Generar PDF"}
+                  </button>
+                </div>
+                {listaRecuperar && (
+                  <ListaRecuperar
+                    diasDesde={listaRecuperar.desde}
+                    diasHasta={listaRecuperar.hasta}
+                  />
+                )}
               </div>
             )}
 

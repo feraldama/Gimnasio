@@ -14,6 +14,8 @@
 //   SUSCRIPCIONES     Cantidad histórica de suscripciones no anuladas del
 //                     cliente: 1 = vino una sola vez; más = socio que ya
 //                     renovaba y se cortó (suele ser más fácil de recuperar).
+//   WHATSAPP          Número para wa.me si el teléfono es un celular
+//                     (utils/whatsapp.js); null si no lo es.
 
 const DIAS_DESDE_DEFAULT = 1;
 const DIAS_HASTA_DEFAULT = 60;
@@ -50,17 +52,20 @@ function parseRangoDias(query) {
   return { diasDesde, diasHasta };
 }
 
-/** Totales del pie del reporte: cuántos, cuántos con teléfono, por plan. */
+/** Totales del pie del reporte: cuántos, con teléfono, con WhatsApp, por plan. */
 function resumirSociosRecuperar(filas) {
   const porPlan = new Map();
   let conTelefono = 0;
+  let conWhatsapp = 0;
   for (const f of filas || []) {
     if (String(f.telefono || "").trim() !== "") conTelefono++;
+    if (f.whatsapp) conWhatsapp++;
     porPlan.set(f.planNombre, (porPlan.get(f.planNombre) || 0) + 1);
   }
   return {
     total: (filas || []).length,
     conTelefono,
+    conWhatsapp,
     porPlan: [...porPlan.entries()]
       .map(([planNombre, cantidad]) => ({ planNombre, cantidad }))
       .sort((a, b) => b.cantidad - a.cantidad),

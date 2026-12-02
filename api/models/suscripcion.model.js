@@ -83,6 +83,7 @@ const Suscripcion = {
         `SELECT c.ClienteId AS cliente_id,
                 TRIM(c.ClienteNombre || ' ' || COALESCE(c.ClienteApellido, '')) AS nombre,
                 c.ClienteTelefono AS telefono,
+                c.ClienteRUC AS ci,
                 c.ClienteSexo AS sexo,
                 c.ClienteFechaNacimiento::text AS nacimiento,
                 array_agg(DISTINCT p.PlanNombre) AS planes
@@ -92,7 +93,7 @@ const Suscripcion = {
           WHERE s.SuscripcionEstado NOT IN ('C', 'S')
             AND ?::date BETWEEN DATE(s.SuscripcionFechaInicio) AND DATE(s.SuscripcionFechaFin)
           GROUP BY c.ClienteId, c.ClienteNombre, c.ClienteApellido, c.ClienteTelefono,
-                   c.ClienteSexo, c.ClienteFechaNacimiento`,
+                   c.ClienteRUC, c.ClienteSexo, c.ClienteFechaNacimiento`,
         [fecha],
         (err, rows) =>
           err
@@ -102,6 +103,7 @@ const Suscripcion = {
                   clienteId: Number(f.cliente_id),
                   nombre: f.nombre,
                   telefono: f.telefono || "",
+                  ci: f.ci || "",
                   sexo: f.sexo,
                   fechaNacimiento: f.nacimiento,
                   planes: f.planes || [],

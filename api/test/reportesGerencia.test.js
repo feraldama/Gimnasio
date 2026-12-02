@@ -42,6 +42,15 @@ describe("parseRangoDias", () => {
 });
 
 describe("resumirSociosRecuperar", () => {
+  test("cuenta a quiénes se les puede escribir por WhatsApp", () => {
+    const r = resumirSociosRecuperar([
+      { planNombre: "A", telefono: "0981123456", whatsapp: "595981123456" },
+      { planNombre: "A", telefono: "021123456", whatsapp: null },
+    ]);
+    assert.equal(r.conTelefono, 2);
+    assert.equal(r.conWhatsapp, 1);
+  });
+
   test("totales, con teléfono y cantidad por último plan", () => {
     const r = resumirSociosRecuperar([
       { planNombre: "MUSCULACION", telefono: "0981" },
@@ -51,6 +60,7 @@ describe("resumirSociosRecuperar", () => {
     ]);
     assert.equal(r.total, 4);
     assert.equal(r.conTelefono, 2);
+    assert.equal(r.conWhatsapp, 0);
     assert.deepEqual(r.porPlan, [
       { planNombre: "MUSCULACION", cantidad: 3 },
       { planNombre: "DIARIO", cantidad: 1 },
@@ -68,6 +78,7 @@ describe("resumirSociosRecuperar", () => {
     assert.deepEqual(resumirSociosRecuperar([]), {
       total: 0,
       conTelefono: 0,
+      conWhatsapp: 0,
       porPlan: [],
     });
   });
