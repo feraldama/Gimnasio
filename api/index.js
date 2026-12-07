@@ -109,6 +109,15 @@ app.use(cors(corsOptions));
 app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ limit: "10mb", extended: true }));
 
+// Suspensión del servicio por falta de pago (ver middlewares/servicio.js).
+// El estado es público para que el login y el kiosko puedan mostrar el aviso;
+// el bloqueo va antes de todas las rutas y deja pasar login y asistencia.
+const servicio = require("./middlewares/servicio");
+app.get("/api/servicio/estado", (req, res) => {
+  res.json({ success: true, ...servicio.estadoServicio() });
+});
+app.use(servicio.crearBloqueoServicio());
+
 // Rutas
 app.use("/api/usuarios", usuarioRoutes);
 app.use("/api/registrodiariocaja", registroDiarioCajaRoutes);

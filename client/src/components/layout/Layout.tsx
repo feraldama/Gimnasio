@@ -2,6 +2,7 @@ import { Suspense, useState } from "react";
 import { Outlet, useLocation } from "react-router-dom";
 import Navbar from "./Navbar";
 import Sidebar from "./Sidebar";
+import AvisoServicio from "./AvisoServicio";
 
 export default function Layout() {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -10,6 +11,9 @@ export default function Layout() {
 
   return (
     <div className="flex flex-col h-screen font-baloo">
+      {/* Aviso de deuda / bloqueo por falta de pago (también en /ventas) */}
+      <AvisoServicio />
+
       {/* Navbar con altura fija */}
       {!ocultarLayout && (
         <div className="flex-shrink-0">

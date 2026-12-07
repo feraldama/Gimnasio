@@ -20,6 +20,16 @@ let isSessionExpired = false;
 api.interceptors.response.use(
   (response) => response,
   (error) => {
+    // Servicio suspendido por falta de pago: el aviso de Layout muestra la
+    // pantalla de bloqueo apenas cualquier pantalla recibe el 402.
+    if (
+      error.response?.status === 402 &&
+      error.response.data?.code === "SERVICIO_SUSPENDIDO"
+    ) {
+      window.dispatchEvent(
+        new CustomEvent("servicio-suspendido", { detail: error.response.data })
+      );
+    }
     if (
       error.response &&
       error.response.status === 401 &&

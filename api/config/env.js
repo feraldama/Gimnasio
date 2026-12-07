@@ -28,6 +28,16 @@ function validarEnv({ exitOnError = true, log = console } = {}) {
     );
   }
 
+  // Un typo en la fecha de corte haría que el corte nunca ocurra (se ignora
+  // para no bloquear por error): conviene verlo en el arranque.
+  const corte = (process.env.SERVICIO_CORTE_EN || "").trim();
+  if (corte && Number.isNaN(new Date(corte).getTime())) {
+    avisos.push(
+      `SERVICIO_CORTE_EN="${corte}" no es una fecha válida; se ignora. ` +
+        "Usar formato ISO con zona, ej. 2026-12-08T12:00:00-03:00."
+    );
+  }
+
   for (const aviso of avisos) log.warn(`⚠  Configuración: ${aviso}`);
 
   if (errores.length) {
