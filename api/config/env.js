@@ -38,6 +38,23 @@ function validarEnv({ exitOnError = true, log = console } = {}) {
     );
   }
 
+  const hayMensual = [
+    "SERVICIO_PAGADO_HASTA",
+    "SERVICIO_VENCE_DIA",
+    "SERVICIO_CORTE_DIA",
+    "SERVICIO_CORTE_HORA",
+  ].some((k) => (process.env[k] || "").trim());
+  if (hayMensual) {
+    const { calendarioMensual } = require("../middlewares/servicio");
+    if (!calendarioMensual(process.env)) {
+      avisos.push(
+        "La regla mensual de suspensión no es válida y se ignora: revisar " +
+          "SERVICIO_PAGADO_HASTA (AAAA-MM), SERVICIO_VENCE_DIA (1-27), " +
+          "SERVICIO_CORTE_DIA (1-28) y SERVICIO_CORTE_HORA (HH:MM)."
+      );
+    }
+  }
+
   for (const aviso of avisos) log.warn(`⚠  Configuración: ${aviso}`);
 
   if (errores.length) {

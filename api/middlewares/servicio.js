@@ -2,26 +2,60 @@
 //
 // Se controla con variables de entorno del servidor (no con la tabla
 // configuracion, que los administradores del gimnasio pueden editar desde la
-// pantalla de Configuración):
+// pantalla de Configuración).
 //
-//   SERVICIO_CORTE_EN            Momento del corte, ISO con zona horaria.
-//                                Ej: 2026-12-08T12:00:00-03:00 (Paraguay).
-//   SERVICIO_AVISO_MENSAJE       (opcional) Texto del aviso antes del corte.
-//   SERVICIO_SUSPENDIDO_MENSAJE  (opcional) Texto de la pantalla de bloqueo.
+// Regla mensual (lo normal):
+//   SERVICIO_PAGADO_HASTA  Último mes pagado, AAAA-MM. Ej: 2026-12. Al cobrar,
+//                          avanzarlo un mes y reiniciar la API.
+//   SERVICIO_VENCE_DIA     (opcional, 5) Día de vencimiento del mes siguiente.
+//                          Desde el día siguiente a las 00:00 se muestra el aviso.
+//   SERVICIO_CORTE_DIA     (opcional, 10) Día del corte.
+//   SERVICIO_CORTE_HORA    (opcional, 12:00) Hora del corte, HH:MM.
+//
+// Corte puntual (prórroga o caso especial; si está, manda sobre la regla
+// mensual, así que hay que borrarlo cuando ya no haga falta):
+//   SERVICIO_CORTE_EN      Momento del corte, ISO con zona horaria.
+//                          Ej: 2026-12-08T12:00:00-03:00.
+//
+// Textos:
+//   SERVICIO_CONTACTO            (opcional) Teléfono que se agrega a los textos
+//                                por defecto.
+//   SERVICIO_AVISO_MENSAJE       (opcional) Reemplaza el texto del aviso.
+//   SERVICIO_SUSPENDIDO_MENSAJE  (opcional) Reemplaza el texto del bloqueo.
 //
 // Antes del corte el sistema funciona igual y el frontend muestra un aviso.
 // Desde el corte la API responde 402 a todo, salvo login, asistencia (el
 // mostrador y el kiosko siguen registrando entradas), la lista de socios que
-// usa el buscador de Asistencia y el propio estado.
-// Nunca se tocan los datos. Para reactivar: borrar SERVICIO_CORTE_EN del .env
-// y reiniciar la API.
+// usa el buscador de Asistencia y el propio estado. Nunca se tocan los datos.
+// Un valor inválido se ignora (no corta) y se avisa en el arranque.
 
-const AVISO_DEFAULT =
-  "Hay una deuda pendiente por el servicio del sistema. Si no se regulariza, " +
-  "el sistema se suspenderá en la fecha indicada (Asistencia seguirá funcionando).";
-const SUSPENDIDO_DEFAULT =
-  "El sistema está suspendido por falta de pago. Sólo Asistencia sigue " +
-  "funcionando. Para reactivarlo, comuníquese con el proveedor del sistema.";
+// Paraguay usa UTC-3 todo el año desde octubre de 2024.
+const OFFSET_PY = "-03:00";
+
+function textoDefault(base, contacto) {
+  return contacto ? `${base} Consultas al ${contacto}.` : base;
+}
+
+function mensajes(env) {
+  const contacto = (env.SERVICIO_CONTACTO || "").trim();
+  return {
+    aviso:
+      env.SERVICIO_AVISO_MENSAJE ||
+      textoDefault(
+        "Hay una deuda pendiente por el servicio del sistema. Si no se " +
+          "regulariza, el sistema se suspenderá en la fecha indicada " +
+          "(Asistencia seguirá funcionando).",
+        contacto
+      ),
+    suspendido:
+      env.SERVICIO_SUSPENDIDO_MENSAJE ||
+      textoDefault(
+        "El sistema está suspendido por falta de pago. Sólo Asistencia sigue " +
+          "funcionando. Para reactivarlo, comuníquese con el proveedor del sistema.",
+        contacto
+      ),
+  };
+}
 
 function fechaCorte(env) {
   const valor = (env.SERVICIO_CORTE_EN || "").trim();
@@ -30,16 +64,57 @@ function fechaCorte(env) {
   return Number.isNaN(fecha.getTime()) ? null : fecha;
 }
 
+function entero(valor, def, min, max) {
+  const n = Number(String(valor ?? "").trim() || def);
+  return Number.isInteger(n) && n >= min && n <= max ? n : null;
+}
+
+const dos = (n) => String(n).padStart(2, "0");
+
+// Devuelve { avisoDesde, corte } (Date) del primer mes impago, o null si
+// SERVICIO_PAGADO_HASTA falta o algún valor es inválido.
+function calendarioMensual(env) {
+  const m = /^(\d{4})-(\d{2})$/.exec((env.SERVICIO_PAGADO_HASTA || "").trim());
+  if (!m) return null;
+  const mesPagado = Number(m[2]);
+  if (mesPagado < 1 || mesPagado > 12) return null;
+  const venceDia = entero(env.SERVICIO_VENCE_DIA, 5, 1, 27);
+  const corteDia = entero(env.SERVICIO_CORTE_DIA, 10, 1, 28);
+  const hora = /^(\d{1,2}):(\d{2})$/.exec(
+    (env.SERVICIO_CORTE_HORA || "12:00").trim()
+  );
+  if (!venceDia || !corteDia || !hora) return null;
+  if (Number(hora[1]) > 23 || Number(hora[2]) > 59) return null;
+
+  // Primer mes impago = el siguiente al pagado.
+  let anio = Number(m[1]);
+  let mes = mesPagado + 1;
+  if (mes > 12) {
+    mes = 1;
+    anio += 1;
+  }
+  const base = `${anio}-${dos(mes)}`;
+  const avisoDesde = new Date(`${base}-${dos(venceDia + 1)}T00:00:00${OFFSET_PY}`);
+  const corte = new Date(
+    `${base}-${dos(corteDia)}T${dos(hora[1])}:${hora[2]}:00${OFFSET_PY}`
+  );
+  return { avisoDesde, corte };
+}
+
 function estadoServicio(env = process.env, ahora = new Date()) {
-  const corte = fechaCorte(env);
-  if (!corte) return { estado: "ACTIVO", corteEn: null, mensaje: null };
+  const activo = { estado: "ACTIVO", corteEn: null, mensaje: null };
+  let corte = fechaCorte(env);
+  if (!corte) {
+    const cal = calendarioMensual(env);
+    if (!cal || ahora.getTime() < cal.avisoDesde.getTime()) return activo;
+    corte = cal.corte;
+  }
+  const textos = mensajes(env);
   const suspendido = ahora.getTime() >= corte.getTime();
   return {
     estado: suspendido ? "SUSPENDIDO" : "AVISO",
     corteEn: corte.toISOString(),
-    mensaje: suspendido
-      ? env.SERVICIO_SUSPENDIDO_MENSAJE || SUSPENDIDO_DEFAULT
-      : env.SERVICIO_AVISO_MENSAJE || AVISO_DEFAULT,
+    mensaje: suspendido ? textos.suspendido : textos.aviso,
   };
 }
 
@@ -77,4 +152,5 @@ module.exports = {
   rutaPermitidaSuspendido,
   crearBloqueoServicio,
   fechaCorte,
+  calendarioMensual,
 };
