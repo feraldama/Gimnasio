@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../../contexts/useAuth";
 import {
@@ -32,6 +32,7 @@ function tiempoRestante(iso: string, ahora: number) {
   if (ms <= 0) return "";
   const min = Math.floor(ms / 60000);
   const h = Math.floor(min / 60);
+  if (min < 1) return "falta menos de 1 min";
   return h > 0 ? `faltan ${h} h ${min % 60} min` : `faltan ${min} min`;
 }
 
@@ -82,11 +83,36 @@ export default function AvisoServicio() {
     return () => clearInterval(t);
   }, [estado]);
 
+  // El sidebar de escritorio es fixed con top fijo: se le avisa el alto de la
+  // franja (CSS var) para que no tape la barra superior.
+  const franjaRef = useRef<HTMLDivElement>(null);
+  const hayFranja =
+    estado?.estado === "AVISO" ||
+    (estado?.estado === "SUSPENDIDO" && location.pathname === RUTA_PERMITIDA);
+  useEffect(() => {
+    const raiz = document.documentElement.style;
+    const el = franjaRef.current;
+    if (!hayFranja || !el) {
+      raiz.removeProperty("--aviso-servicio-alto");
+      return;
+    }
+    const medir = () =>
+      raiz.setProperty("--aviso-servicio-alto", `${el.offsetHeight}px`);
+    medir();
+    const obs = new ResizeObserver(medir);
+    obs.observe(el);
+    return () => {
+      obs.disconnect();
+      raiz.removeProperty("--aviso-servicio-alto");
+    };
+  }, [hayFranja]);
+
   if (!estado || estado.estado === "ACTIVO") return null;
 
   if (estado.estado === "AVISO") {
     return (
       <div
+        ref={franjaRef}
         role="alert"
         className="flex-shrink-0 bg-red-600 text-white text-sm px-4 py-2 text-center"
       >
@@ -107,6 +133,7 @@ export default function AvisoServicio() {
   if (location.pathname === RUTA_PERMITIDA) {
     return (
       <div
+        ref={franjaRef}
         role="alert"
         className="flex-shrink-0 bg-red-700 text-white text-sm px-4 py-2 text-center"
       >
@@ -124,7 +151,9 @@ export default function AvisoServicio() {
       >
         <h2
           id="servicio-suspendido-titulo"
-          className="text-2xl font-bold text-red-700 mb-3"
+          className="text-2xl font-bold mb-3"
+          // color inline: App.css fija el color de h1-h4 y pisa la clase.
+          style={{ color: "#b91c1c" }}
         >
           Sistema suspendido
         </h2>

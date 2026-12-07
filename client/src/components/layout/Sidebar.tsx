@@ -295,8 +295,9 @@ export default function Sidebar({ mobileOpen, setMobileOpen }: SidebarProps) {
       <div
         className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-40 lg:w-64 lg:flex lg:flex-col bg-sidebar"
         style={{
-          top: "64px",
-          height: "calc(100vh - 64px)",
+          // --aviso-servicio-alto: alto de la franja de AvisoServicio (0 si no hay).
+          top: "calc(64px + var(--aviso-servicio-alto, 0px))",
+          height: "calc(100vh - 64px - var(--aviso-servicio-alto, 0px))",
           // background: "#0F172A",
         }}
       >
