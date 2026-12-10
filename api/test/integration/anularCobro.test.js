@@ -38,7 +38,7 @@ describe(
 
     // Suscripción con un cobro en efectivo de 150.000 registrado en la caja
     // abierta del admin (como lo deja el alta de suscripción).
-    const nuevoCobro = async ({ conMovimiento = true } = {}) => {
+    const nuevoCobro = async ({ conMovimiento = true, grupo = 1 } = {}) => {
       const s = (
         await q(
           `INSERT INTO suscripcion (ClienteId, PlanId, SuscripcionFechaInicio,
@@ -53,10 +53,12 @@ describe(
         await q(
           `INSERT INTO registrodiariocaja (CajaId, RegistroDiarioCajaFecha, TipoGastoId,
               TipoGastoGrupoId, RegistroDiarioCajaDetalle, RegistroDiarioCajaMonto, UsuarioId, PagoId)
-           VALUES (?, NOW(), 2, 1, ?, 150000, ?, ?)`,
-          [ids.caja, `Cobro gimnasio #${p}`, admin.id, p]
+           VALUES (?, NOW(), 2, ?, ?, 150000, ?, ?)`,
+          [ids.caja, grupo, `Cobro gimnasio #${p}`, admin.id, p]
         );
-        await q("UPDATE caja SET CajaMonto = CajaMonto + 150000 WHERE CajaId = ?", [ids.caja]);
+        if (grupo === 1) {
+          await q("UPDATE caja SET CajaMonto = CajaMonto + 150000 WHERE CajaId = ?", [ids.caja]);
+        }
       }
       return { suscripcionId: s, pagoId: p };
     };
@@ -187,11 +189,24 @@ describe(
       const { pagoId, suscripcionId } = await nuevoCobro();
       const otroPago = await agregarPago(suscripcionId);
       const antes = await cajon();
+      const correcciones = await cuenta("SELECT COUNT(*) AS n FROM correccioncaja WHERE UsuarioId = ?", [admin.id]);
+      const historial = await cuenta("SELECT COUNT(*) AS n FROM cambioestado WHERE UsuarioId = ?", [admin.id]);
       const r = await anular(admin, pagoId, { motivo: "Suscripción duplicada", eliminarSuscripcion: true });
       assert.equal(r.status, 409, JSON.stringify(r.body));
       assert.match(r.body.message, /otros cobros/i);
       assert.equal(await cuenta("SELECT COUNT(*) AS n FROM pago WHERE PagoId IN (?, ?)", [pagoId, otroPago]), 2);
       assert.equal(await cuenta("SELECT COUNT(*) AS n FROM registrodiariocaja WHERE PagoId = ?", [pagoId]), 1);
+      assert.equal(await cajon(), antes);
+      assert.equal(await cuenta("SELECT COUNT(*) AS n FROM correccioncaja WHERE UsuarioId = ?", [admin.id]), correcciones);
+      assert.equal(await cuenta("SELECT COUNT(*) AS n FROM cambioestado WHERE UsuarioId = ?", [admin.id]), historial);
+    });
+
+    test("un cobro que no es en efectivo no toca el cajón", async () => {
+      const { pagoId } = await nuevoCobro({ grupo: 4 });
+      const antes = await cajon();
+      const r = await anular(admin, pagoId, { motivo: "Cobro POS duplicado" });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.equal(await cuenta("SELECT COUNT(*) AS n FROM pago WHERE PagoId = ?", [pagoId]), 0);
       assert.equal(await cajon(), antes);
     });
 
