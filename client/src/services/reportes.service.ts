@@ -580,6 +580,9 @@ export interface ControlCajaTurno {
   /** > 0 faltante, < 0 sobrante, al momento de cerrar. */
   diferencia: number;
   correccionesPosteriores: number;
+  /** Hoy, con correcciones y el declarado corregido (> 0 faltante). */
+  diferenciaActual?: number;
+  declaradoCorregido?: { antes: number; despues: number; motivo: string } | null;
 }
 
 export interface ControlCajaDetalle {

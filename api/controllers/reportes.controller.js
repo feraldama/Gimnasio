@@ -20,7 +20,11 @@ const {
   turnoDeApertura,
   registrosDelTurno,
 } = require("../utils/turnoCaja");
-const { diferenciaAlCerrar } = require("../utils/ticketCierre");
+const {
+  diferenciaAlCerrar,
+  diferenciaActual,
+  correccionDelDeclarado,
+} = require("../utils/ticketCierre");
 const { armarControlCaja } = require("../utils/controlCaja");
 const { fechaDeCorte, armarPerfil } = require("../utils/perfilSocios");
 const { sendError } = require("../utils/errors");
@@ -566,6 +570,14 @@ exports.cajaControlUsuarios = async (req, res) => {
             turno,
           }),
           correccionesPosteriores: corrTurno.filter((x) => x.CierreId != null).length,
+          // Hoy, con las correcciones y el declarado corregido (S4): se
+          // muestra al lado; los totales del usuario siguen con la de cierre.
+          diferenciaActual: diferenciaActual({
+            apertura: turno.apertura,
+            cierre: cierreReg,
+            registros,
+          }),
+          declaradoCorregido: correccionDelDeclarado(corrTurno, turno.cierreId),
         });
       }
       return out;

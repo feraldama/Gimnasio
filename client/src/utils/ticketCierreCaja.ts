@@ -30,6 +30,8 @@ export interface Reimpresion {
   correccionesPosteriores: number;
   /** Sobrante/faltante del ticket original (> 0 faltante). */
   diferenciaAlCerrar: number;
+  /** Corrección del monto declarado del cierre (Corrección de caja). */
+  declaradoCorregido?: { antes: number; despues: number; motivo: string } | null;
 }
 
 export interface DatosTicketCierre {
@@ -231,6 +233,20 @@ export async function generarTicketCierrePDF(datos: DatosTicketCierre) {
         doc.setFont("helvetica", "normal");
         y += 6;
       }
+      const dc = reimpresion.declaradoCorregido;
+      if (dc) {
+        doc.text(
+          `Declarado corregido: ${formatMiles(dc.antes)} -> ${formatMiles(dc.despues)}`,
+          10,
+          y,
+        );
+        y += 5;
+        if (dc.motivo) {
+          const lineas = doc.splitTextToSize(`Motivo: ${dc.motivo}`, 60) as string[];
+          doc.text(lineas, 10, y);
+          y += 4.5 * lineas.length + 1;
+        }
+      }
       const imp = fechaHora(reimpresion.impresoEn);
       doc.setFont("helvetica", "bold");
       doc.text("REIMPRESIÓN", 10, y);
@@ -305,6 +321,7 @@ export async function reimprimirTicketCierre(aperturaId: number, impresoPor: str
       impresoEn: new Date(),
       correccionesPosteriores: t.correccionesPosteriores,
       diferenciaAlCerrar: Number(t.diferenciaAlCerrar) || 0,
+      declaradoCorregido: t.declaradoCorregido ?? null,
     },
   });
 }

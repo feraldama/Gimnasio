@@ -27,5 +27,6 @@ router.post("/movimiento/:id/medio", CORREGIR, ctrl.cambiarMedio);
 router.post("/venta/:id/anular", CORREGIR, ctrl.anularVenta);
 router.post("/turno/:aperturaId/venta", CORREGIR, ctrl.cargarVenta);
 router.post("/turno/:aperturaId/egreso", CORREGIR, ctrl.cargarEgreso);
+router.post("/turno/:aperturaId/declarado", CORREGIR, ctrl.corregirDeclarado);
 
 module.exports = router;

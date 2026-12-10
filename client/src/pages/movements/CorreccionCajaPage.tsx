@@ -7,6 +7,7 @@ import {
   PlusIcon,
   XMarkIcon,
   MagnifyingGlassIcon,
+  PencilSquareIcon,
 } from "@heroicons/react/24/outline";
 import {
   Badge,
@@ -26,6 +27,7 @@ import {
   anularVentaCorreccion,
   cambiarMedioMovimiento,
   cargarEgresoFaltante,
+  corregirMontoDeclarado,
   cargarVentaFaltante,
   getTurnoParaCorreccion,
   getTurnosParaCorreccion,
@@ -307,7 +309,8 @@ type Accion =
   | { tipo: "medio"; registro: RegistroTurno; tipoMov: TipoMov }
   | { tipo: "anular"; venta: VentaTurno }
   | { tipo: "cargar" }
-  | { tipo: "egreso" };
+  | { tipo: "egreso" }
+  | { tipo: "declarado" };
 
 function DetalleTurno({ aperturaId, onCambio }: { aperturaId: number; onCambio: () => void }) {
   const [data, setData] = useState<TurnoDetalle | null>(null);
@@ -411,6 +414,9 @@ function DetalleTurno({ aperturaId, onCambio }: { aperturaId: number; onCambio: 
 
       {data.puedeCorregir && !turno.abierto && (
         <div className="flex flex-wrap justify-end gap-2 px-5 pb-4">
+          <Button variant="secondary" leftIcon={PencilSquareIcon} onClick={() => setAccion({ tipo: "declarado" })}>
+            Corregir monto declarado
+          </Button>
           <Button variant="secondary" leftIcon={ArrowUpTrayIcon} onClick={() => setAccion({ tipo: "egreso" })}>
             Cargar egreso que faltó
           </Button>
@@ -534,6 +540,13 @@ function DetalleTurno({ aperturaId, onCambio }: { aperturaId: number; onCambio: 
           onHecho={() => despuesDeCorregir("Venta cargada en el turno")}
         />
       )}
+      {accion?.tipo === "declarado" && (
+        <ModalDeclarado
+          detalle={data}
+          onClose={() => setAccion(null)}
+          onHecho={() => despuesDeCorregir("Monto declarado corregido")}
+        />
+      )}
       {accion?.tipo === "egreso" && (
         <ModalEgreso
           detalle={data}
@@ -563,6 +576,12 @@ function textoCorreccion(c: CorreccionRegistrada) {
       return `eliminó "${det}" (Gs. ${formatMiles(montoAntes)}) desde Registro Diario Caja`;
     }
     const montoDespues = Number(despues.RegistroDiarioCajaMonto);
+    if (Number(antes.TipoGastoId) === 1 && Number(antes.TipoGastoGrupoId) === 2) {
+      // Cierre: "Corregir monto declarado" (o una edición vieja del cierre).
+      return `corrigió el monto declarado de Gs. ${formatMiles(montoAntes)} a Gs. ${formatMiles(
+        isNaN(montoDespues) ? montoAntes : montoDespues,
+      )}`;
+    }
     const monto =
       !isNaN(montoDespues) && montoDespues !== montoAntes
         ? ` de Gs. ${formatMiles(montoAntes)} a Gs. ${formatMiles(montoDespues)}`
@@ -1201,6 +1220,72 @@ function ModalEgreso({
         </Button>
         <Button onClick={guardar} disabled={enviando || !valido}>
           {enviando ? "Cargando…" : "Cargar egreso"}
+        </Button>
+      </div>
+    </Modal>
+  );
+}
+
+function ModalDeclarado({
+  detalle,
+  onClose,
+  onHecho,
+}: {
+  detalle: TurnoDetalle;
+  onClose: () => void;
+  onHecho: () => void;
+}) {
+  const { turno } = detalle;
+  const cierre = detalle.registros.find((r) => r.RegistroDiarioCajaId === turno.cierreId);
+  const actual = Number(cierre?.RegistroDiarioCajaMonto) || 0;
+  const [monto, setMonto] = useState("");
+  const [motivo, setMotivo] = useState("");
+  const { enviando, error, enviar } = useEnvio();
+
+  const montoNum = monto === "" ? NaN : Math.round(Number(monto));
+  const cambia = Number.isFinite(montoNum) && montoNum >= 0 && montoNum !== actual;
+  // Vista previa: el mismo turno con el cierre en el monto nuevo.
+  const registrosDespues: RegistroTurno[] = cambia
+    ? detalle.registros.map((r) =>
+        r.RegistroDiarioCajaId === turno.cierreId ? { ...r, RegistroDiarioCajaMonto: montoNum } : r,
+      )
+    : detalle.registros;
+  const valido = cambia && motivo.trim().length >= 5;
+
+  const guardar = () =>
+    enviar(() => corregirMontoDeclarado(turno.aperturaId, { monto: montoNum, motivo }), onHecho);
+
+  const claseCampo =
+    "mt-1 block w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-text focus:border-brand-700 focus:outline-none focus:ring-1 focus:ring-brand-700";
+
+  return (
+    <Modal titulo="Corregir monto declarado" onClose={onClose} bloqueado={enviando}>
+      <p className="text-sm text-text-muted">
+        Para cuando el cajero declaró mal lo que había en el cajón al cerrar. El ticket y Control de caja van a
+        mostrar la diferencia de esa noche y la corregida. No mueve la caja de hoy.
+      </p>
+      <p className="text-sm text-text">
+        Declarado al cerrar: <span className="font-num font-semibold">Gs. {formatMiles(actual)}</span>
+      </p>
+      <label className="block text-sm font-medium text-text">
+        Monto correcto Gs. <span className="text-danger-700">*</span>
+        <input
+          type="number"
+          min={0}
+          value={monto}
+          onChange={(e) => setMonto(e.target.value)}
+          className={`${claseCampo} text-right font-num`}
+        />
+      </label>
+      <CampoMotivo value={motivo} onChange={setMotivo} />
+      <Vista detalle={detalle} registrosDespues={registrosDespues} />
+      {error && <p className="text-sm text-danger-700">{error}</p>}
+      <div className="flex justify-end gap-2">
+        <Button variant="ghost" onClick={onClose} disabled={enviando}>
+          Cancelar
+        </Button>
+        <Button onClick={guardar} disabled={enviando || !valido}>
+          {enviando ? "Guardando…" : "Corregir"}
         </Button>
       </div>
     </Modal>

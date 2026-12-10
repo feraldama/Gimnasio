@@ -147,7 +147,41 @@ function diferenciaAlCerrar({ cierre, apertura, registros, correcciones, turno }
   return montoOriginal(apertura) + esperadoActual - ajuste - montoOriginal(cierre);
 }
 
+/**
+ * Sobrante/faltante de HOY (> 0 faltante): el esperado con todas las
+ * correcciones menos el declarado actual (que pudo corregirse). Va al lado de
+ * diferenciaAlCerrar, que no cambia.
+ */
+function diferenciaActual({ apertura, cierre, registros }) {
+  const esperado = esperadoDelTurno(registros, apertura?.RegistroDiarioCajaMonto);
+  return esperado - (Number(cierre?.RegistroDiarioCajaMonto) || 0);
+}
+
+/**
+ * Corrección del monto declarado en el cierre (Corrección de caja →
+ * "Corregir monto declarado", guardada como REGISTRO/EDITAR del cierre):
+ * { antes, despues, motivo } o null si no hubo o si quedó como estaba.
+ */
+function correccionDelDeclarado(correcciones, cierreId) {
+  const delCierre = (correcciones || []).filter(
+    (c) =>
+      c.CierreId != null &&
+      c.CorreccionCajaEntidad === "REGISTRO" &&
+      c.CorreccionCajaAccion === "EDITAR" &&
+      Number(c.CorreccionCajaEntidadId) === Number(cierreId)
+  );
+  if (!delCierre.length) return null;
+  const monto = (v) => Number(parseJson(v)?.RegistroDiarioCajaMonto);
+  const antes = monto(delCierre[0].CorreccionCajaAntes);
+  const ultima = delCierre[delCierre.length - 1];
+  const despues = monto(ultima.CorreccionCajaDespues);
+  if (!Number.isFinite(antes) || !Number.isFinite(despues) || antes === despues) return null;
+  return { antes, despues, motivo: ultima.CorreccionCajaMotivo || "" };
+}
+
 module.exports = {
+  diferenciaActual,
+  correccionDelDeclarado,
   ajustePorCorreccionesPosteriores,
   efectoEnEsperado,
   esperadoDelTurno,

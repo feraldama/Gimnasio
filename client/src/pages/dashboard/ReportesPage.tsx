@@ -1661,23 +1661,31 @@ const ReportesPage: React.FC = () => {
         y += 12;
       } else {
         autoTable(doc, {
-          head: [["Cierre", "Usuario", "Caja", "Declarado", "Diferencia", "Correc. después"]],
-          body: r.turnosConDiferencia.map((x) => [
-            formatearFechaHora(x.cierreFecha),
-            x.usuarioNombre,
-            x.caja,
-            formatMiles(x.declarado),
-            x.diferencia > 0
-              ? `Faltó ${formatMiles(x.diferencia)}`
-              : `Sobró ${formatMiles(-x.diferencia)}`,
-            String(x.correccionesPosteriores),
-          ]),
+          // "Al cerrar" es lo que pasó esa noche; "Hoy" incluye las
+          // correcciones posteriores y el declarado corregido.
+          head: [["Cierre", "Usuario", "Caja", "Declarado", "Al cerrar", "Hoy", "Correc. después"]],
+          body: r.turnosConDiferencia.map((x) => {
+            const dif = (d: number) =>
+              d === 0 ? "Cuadra" : d > 0 ? `Faltó ${formatMiles(d)}` : `Sobró ${formatMiles(-d)}`;
+            const dc = x.declaradoCorregido;
+            return [
+              formatearFechaHora(x.cierreFecha),
+              x.usuarioNombre,
+              x.caja,
+              dc
+                ? `${formatMiles(dc.antes)} -> ${formatMiles(dc.despues)}\n${dc.motivo}`
+                : formatMiles(x.declarado),
+              dif(x.diferencia),
+              x.diferenciaActual == null ? "-" : dif(x.diferenciaActual),
+              String(x.correccionesPosteriores),
+            ];
+          }),
           startY: y + 3,
           theme: "grid",
           headStyles: { fillColor: [180, 83, 9], fontSize: 8 },
           styles: { fontSize: 8 },
           margin: { left: 10, right: 10 },
-          columnStyles: { 3: derecha, 4: derecha, 5: derecha },
+          columnStyles: { 3: derecha, 4: derecha, 5: derecha, 6: derecha },
         });
         y = finalY() + 9;
       }

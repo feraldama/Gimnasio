@@ -12,7 +12,11 @@ const Correccion = require("../models/correccionCaja.model");
 const { validarMotivo, validarEgresoFaltante, MEDIOS } = require("../utils/correccionCaja");
 const { contexto, tienePermiso } = require("../utils/contextoCorreccion");
 const { turnoDeApertura, registrosDelTurno } = require("../utils/turnoCaja");
-const { diferenciaAlCerrar } = require("../utils/ticketCierre");
+const {
+  diferenciaAlCerrar,
+  diferenciaActual,
+  correccionDelDeclarado,
+} = require("../utils/ticketCierre");
 const { todayLocalISO } = require("../utils/dateUtils");
 const { sendError } = require("../utils/errors");
 
@@ -215,6 +219,14 @@ exports.getTicket = async (req, res) => {
         // al cerrar (migración 026) o, en cierres viejos, reconstruido.
         diferenciaAlCerrar: difAlCerrar,
         guardadoAlCerrar: cierreReg?.DiferenciaCierre != null,
+        // La de hoy (con correcciones y el declarado corregido) y, si se
+        // corrigió el declarado, antes/después/motivo.
+        diferenciaActual: diferenciaActual({
+          apertura: turno.apertura,
+          cierre: cierreReg,
+          registros,
+        }),
+        declaradoCorregido: correccionDelDeclarado(correcciones, turno.cierreId),
       };
     });
     if (!data) return res.status(404).json({ message: "Turno no encontrado" });
@@ -478,5 +490,51 @@ exports.cargarEgreso = async (req, res) => {
     res.status(201).json({ message: "Egreso cargado en el turno", data: r });
   } catch (error) {
     responderError(res, error, "Error cargando egreso faltante:");
+  }
+};
+
+// POST /correcciones/turno/:aperturaId/declarado  { monto, motivo }
+// Corrige el monto que el cajero declaró al cerrar (ej. puso 71.200 y eran
+// 60.000). Mismas reglas que cualquier corrección de un turno cerrado:
+// supervisor, dentro del plazo, con motivo, y queda en correccioncaja. La
+// diferencia guardada al cerrar (DiferenciaCierre) no se toca: el ticket y
+// Control de caja muestran la de esa noche y la corregida.
+exports.corregirDeclarado = async (req, res) => {
+  const v = validarMotivo(req.body?.motivo);
+  if (v.error) return res.status(400).json({ message: v.error });
+  const monto = Number(req.body?.monto);
+  if (req.body?.monto === "" || req.body?.monto == null || !Number.isFinite(monto) ||
+      monto < 0 || Math.round(monto) !== monto) {
+    return res.status(400).json({ message: "El monto declarado tiene que ser un número entero, cero o mayor" });
+  }
+  const aperturaId = Number(req.params.aperturaId);
+  if (!Number.isInteger(aperturaId) || aperturaId <= 0) {
+    return res.status(400).json({ message: "Turno inválido" });
+  }
+  try {
+    const r = await enTransaccion(async (conn) => {
+      const turno = await turnoDeApertura(conn, aperturaId);
+      if (!turno) {
+        const e = new Error("Turno no encontrado");
+        e.status = 404;
+        throw e;
+      }
+      if (turno.abierto) {
+        const e = new Error("El turno sigue abierto: el monto se declara al cerrar la caja");
+        e.status = 409;
+        throw e;
+      }
+      const ctx = await contexto(conn, req.user);
+      return Correccion.editarRegistroTx(conn, {
+        registroId: turno.cierreId,
+        body: { RegistroDiarioCajaMonto: monto },
+        motivo: v.motivo,
+        usuarioId: req.user.id,
+        autorizar: ctx.autorizar,
+      });
+    });
+    res.json({ message: "Monto declarado corregido", data: r });
+  } catch (error) {
+    responderError(res, error, "Error corrigiendo el monto declarado:");
   }
 };

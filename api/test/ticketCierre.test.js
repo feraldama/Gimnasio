@@ -8,6 +8,8 @@ const {
   efectoEnEsperado,
   esperadoDelTurno,
   diferenciaAlCerrar,
+  diferenciaActual,
+  correccionDelDeclarado,
 } = require("../utils/ticketCierre");
 
 const turno = { aperturaId: 100, cierreId: 120 };
@@ -195,5 +197,66 @@ describe("correcciones desde Registro Diario Caja", () => {
     // Esperado 90.000; esa noche declaró 100.000 → sobrante 10.000.
     const r = diferenciaAlCerrar({ cierre, apertura, registros: [mov(101, 1, 90000)], correcciones: [c], turno });
     assert.equal(r, -10000);
+  });
+});
+
+// Corrección del monto declarado (caja-correcciones-winners S4): el ticket y
+// Control de caja muestran la diferencia al cerrar Y la actual.
+describe("diferenciaActual", () => {
+  const apertura = { RegistroDiarioCajaId: 100, TipoGastoId: 2, TipoGastoGrupoId: 2, RegistroDiarioCajaMonto: 0 };
+  const venta = mov(101, 1, 60000);
+  test("esperado (con correcciones) menos el declarado de hoy: cuadra", () => {
+    const cierre = { RegistroDiarioCajaId: 120, TipoGastoId: 1, TipoGastoGrupoId: 2, RegistroDiarioCajaMonto: 60000 };
+    assert.equal(diferenciaActual({ apertura, cierre, registros: [apertura, venta, cierre] }), 0);
+  });
+  test("declarado de más: sobrante (negativo)", () => {
+    const cierre = { RegistroDiarioCajaId: 120, TipoGastoId: 1, TipoGastoGrupoId: 2, RegistroDiarioCajaMonto: 71200 };
+    assert.equal(diferenciaActual({ apertura, cierre, registros: [apertura, venta, cierre] }), -11200);
+  });
+  test("cuenta el monto de apertura", () => {
+    const ap = { ...apertura, RegistroDiarioCajaMonto: 50000 };
+    const cierre = { RegistroDiarioCajaId: 120, TipoGastoId: 1, TipoGastoGrupoId: 2, RegistroDiarioCajaMonto: 100000 };
+    assert.equal(diferenciaActual({ apertura: ap, cierre, registros: [ap, venta, cierre] }), 10000);
+  });
+});
+
+describe("correccionDelDeclarado", () => {
+  const corr = (id, antes, despues, motivo, extra = {}) => ({
+    CorreccionCajaId: id,
+    CierreId: 120,
+    CorreccionCajaEntidad: "REGISTRO",
+    CorreccionCajaAccion: "EDITAR",
+    CorreccionCajaEntidadId: 120,
+    CorreccionCajaAntes: JSON.stringify({ RegistroDiarioCajaMonto: antes }),
+    CorreccionCajaDespues: JSON.stringify({ RegistroDiarioCajaMonto: despues }),
+    CorreccionCajaMotivo: motivo,
+    ...extra,
+  });
+  test("sin correcciones del cierre: null", () => {
+    assert.equal(correccionDelDeclarado([], 120), null);
+    assert.equal(
+      correccionDelDeclarado([corr(1, 0, 5, "x", { CorreccionCajaEntidadId: 101 })], 120),
+      null
+    );
+  });
+  test("una corrección: antes, después y motivo", () => {
+    assert.deepEqual(correccionDelDeclarado([corr(1, 71200, 60000, "Declaró mal")], 120), {
+      antes: 71200,
+      despues: 60000,
+      motivo: "Declaró mal",
+    });
+  });
+  test("varias: el primer antes, el último después y el último motivo", () => {
+    const r = correccionDelDeclarado(
+      [corr(1, 71200, 61000, "primero"), corr(2, 61000, 60000, "ajuste final")],
+      120
+    );
+    assert.deepEqual(r, { antes: 71200, despues: 60000, motivo: "ajuste final" });
+  });
+  test("si volvió al valor original: null", () => {
+    assert.equal(
+      correccionDelDeclarado([corr(1, 71200, 60000, "a"), corr(2, 60000, 71200, "b")], 120),
+      null
+    );
   });
 });

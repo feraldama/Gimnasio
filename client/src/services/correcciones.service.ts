@@ -151,6 +151,10 @@ export interface TicketTurno {
   correccionesPosteriores: number;
   /** Sobrante/faltante del ticket original (> 0 faltante). */
   diferenciaAlCerrar: number;
+  /** Hoy: con las correcciones y el declarado corregido (> 0 faltante). */
+  diferenciaActual?: number;
+  /** Corrección del monto declarado del cierre, si hubo. */
+  declaradoCorregido?: { antes: number; despues: number; motivo: string } | null;
   /** true = lo guardó el cierre; false = reconstruido (cierres viejos). */
   guardadoAlCerrar: boolean;
 }
@@ -198,6 +202,19 @@ export const cargarVentaFaltante = async (
     return r.data;
   } catch (e) {
     lanzar(e, "No se pudo cargar la venta");
+  }
+};
+
+// Corrige el monto que el cajero declaró al cerrar un turno ya cerrado.
+export const corregirMontoDeclarado = async (
+  aperturaId: number,
+  data: { monto: number; motivo: string }
+) => {
+  try {
+    const r = await api.post(`/correcciones/turno/${aperturaId}/declarado`, data);
+    return r.data;
+  } catch (e) {
+    lanzar(e, "No se pudo corregir el monto declarado");
   }
 };
 
