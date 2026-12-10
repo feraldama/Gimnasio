@@ -381,6 +381,10 @@ async function anularCobroTx(conn, { pagoId, motivo, usuarioId, autorizar, elimi
   if (!eliminarSuscripcion) return { ...r, suscripcionEliminada: null };
 
   const suscripcionId = Number(r.pago.SuscripcionId);
+  // Bloquea la suscripción antes de contar: un cobro que entra a la vez
+  // espera a que esto termine (o esto espera al cobro y lo cuenta), y la
+  // respuesta es el 409 de abajo en vez de un error de clave foránea.
+  await conn.query("SELECT SuscripcionId FROM suscripcion WHERE SuscripcionId = ? FOR UPDATE", [suscripcionId]);
   const [otros] = await conn.query(
     "SELECT COUNT(*) AS n FROM pago WHERE SuscripcionId = ?",
     [suscripcionId]

@@ -100,7 +100,7 @@ describe(
 
     test("sin motivo o con monto inválido: 400", async () => {
       assert.equal((await corregir(admin, { monto: 60000, motivo: "" })).status, 400);
-      for (const m of [-1, "abc", "", null, 10.5]) {
+      for (const m of [-1, "abc", "", null, 10.5, true, false, [60000], { m: 1 }]) {
         assert.equal((await corregir(admin, { monto: m, motivo: "Declaró mal" })).status, 400, String(m));
       }
     });
@@ -128,6 +128,17 @@ describe(
       assert.equal(corr.length, 1);
       assert.equal(corr[0].u, admin.id);
       assert.equal(corr[0].mo, "Declaró mal el cajero");
+    });
+
+    test("corregir al mismo monto: 409 y no agrega otra corrección", async () => {
+      const r = await corregir(admin, { monto: 60000, motivo: "Otra vez lo mismo" });
+      assert.equal(r.status, 409, JSON.stringify(r.body));
+      assert.match(r.body.message, /60\.000/);
+      const corr = await q(
+        "SELECT COUNT(*) AS n FROM correccioncaja WHERE AperturaId = ? AND CorreccionCajaEntidadId = ?",
+        [aperturaId, cierreId]
+      );
+      assert.equal(Number(corr[0].n), 1);
     });
 
     test("el ticket devuelve la diferencia al cerrar, la actual y la corrección", async () => {

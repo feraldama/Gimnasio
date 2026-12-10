@@ -210,6 +210,40 @@ describe(
       assert.equal(await cajon(), antes);
     });
 
+    test("eliminarSuscripcion que no es sí/no: 400 y no toca nada", async () => {
+      const { pagoId } = await nuevoCobro();
+      for (const valor of ["true", 1, "si"]) {
+        const r = await anular(admin, pagoId, { motivo: "Cobro duplicado", eliminarSuscripcion: valor });
+        assert.equal(r.status, 400, `${JSON.stringify(valor)} ${JSON.stringify(r.body)}`);
+      }
+      assert.equal(await cuenta("SELECT COUNT(*) AS n FROM pago WHERE PagoId = ?", [pagoId]), 1);
+      assert.equal((await anular(admin, pagoId, { motivo: "Limpieza del test" })).status, 200);
+    });
+
+    test("un cobro que entra a la vez en la misma suscripción: 409 claro, no 500", async () => {
+      const { pagoId, suscripcionId } = await nuevoCobro();
+      // Otra caja cobra sobre la misma suscripción y todavía no confirmó.
+      const otra = await db.promise().getConnection();
+      try {
+        await otra.beginTransaction();
+        await otra.query(
+          `INSERT INTO pago (SuscripcionId, PagoMonto, PagoTipo, PagoFecha, PagoUsuarioId)
+           VALUES (?, 1000, 'TR', CURRENT_DATE, ?)`,
+          [suscripcionId, admin.id]
+        );
+        const enCurso = anular(admin, pagoId, { motivo: "Suscripción duplicada", eliminarSuscripcion: true });
+        await new Promise((r) => setTimeout(r, 300));
+        await otra.commit();
+        const r = await enCurso;
+        assert.equal(r.status, 409, JSON.stringify(r.body));
+        assert.match(r.body.message, /otros cobros/i);
+        assert.equal(await cuenta("SELECT COUNT(*) AS n FROM pago WHERE PagoId = ?", [pagoId]), 1);
+      } finally {
+        otra.release();
+      }
+      assert.equal((await anular(admin, pagoId, { motivo: "Limpieza del test" })).status, 200);
+    });
+
     test("un cobro sin movimiento de caja vinculado: 409", async () => {
       const { pagoId } = await nuevoCobro({ conMovimiento: false });
       const r = await anular(admin, pagoId, { motivo: "Cobro duplicado" });

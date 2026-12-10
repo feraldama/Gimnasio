@@ -392,7 +392,11 @@ exports.anularVenta = async (req, res) => {
 exports.anularCobro = async (req, res) => {
   const v = validarMotivo(req.body?.motivo);
   if (v.error) return res.status(400).json({ message: v.error });
-  const eliminarSuscripcion = req.body?.eliminarSuscripcion === true;
+  const opcion = req.body?.eliminarSuscripcion;
+  if (opcion !== undefined && typeof opcion !== "boolean") {
+    return res.status(400).json({ message: "eliminarSuscripcion tiene que ser true o false" });
+  }
+  const eliminarSuscripcion = opcion === true;
   try {
     const r = await enTransaccion(async (conn) => {
       const ctx = await contexto(conn, req.user);
@@ -528,9 +532,12 @@ exports.cargarEgreso = async (req, res) => {
 exports.corregirDeclarado = async (req, res) => {
   const v = validarMotivo(req.body?.motivo);
   if (v.error) return res.status(400).json({ message: v.error });
-  const monto = Number(req.body?.monto);
-  if (req.body?.monto === "" || req.body?.monto == null || !Number.isFinite(monto) ||
-      monto < 0 || Math.round(monto) !== monto) {
+  // Sólo número o texto numérico: Number(true) es 1 y Number([5]) es 5.
+  const crudo = req.body?.monto;
+  const monto = Number(crudo);
+  const esNumerico =
+    typeof crudo === "number" || (typeof crudo === "string" && crudo.trim() !== "");
+  if (!esNumerico || !Number.isFinite(monto) || monto < 0 || Math.round(monto) !== monto) {
     return res.status(400).json({ message: "El monto declarado tiene que ser un número entero, cero o mayor" });
   }
   const aperturaId = Number(req.params.aperturaId);
@@ -551,13 +558,20 @@ exports.corregirDeclarado = async (req, res) => {
         throw e;
       }
       const ctx = await contexto(conn, req.user);
-      return Correccion.editarRegistroTx(conn, {
+      const hecho = await Correccion.editarRegistroTx(conn, {
         registroId: turno.cierreId,
         body: { RegistroDiarioCajaMonto: monto },
         motivo: v.motivo,
         usuarioId: req.user.id,
         autorizar: ctx.autorizar,
       });
+      if (hecho.correccionId == null) {
+        const miles = String(monto).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+        const e = new Error(`El monto declarado ya es Gs. ${miles}: no hay nada que corregir`);
+        e.status = 409;
+        throw e;
+      }
+      return hecho;
     });
     res.json({ message: "Monto declarado corregido", data: r });
   } catch (error) {
