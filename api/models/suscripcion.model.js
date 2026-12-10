@@ -283,25 +283,35 @@ const Suscripcion = {
     return Suscripcion.getById(id);
   },
 
+  /**
+   * Borra la suscripción dentro de la transacción del caller y deja en el
+   * historial quién y qué se borró. Devuelve false si no existe.
+   */
+  eliminarTx: async (conn, id, usuarioId = null) => {
+    const foto = (await fotosSuscripcionTx(conn, [Number(id)])).get(Number(id));
+    if (!foto) return false;
+    await conn.query("DELETE FROM suscripcion WHERE SuscripcionId = ?", [id]);
+    await registrarCambioTx(conn, {
+      entidad: "SUSCRIPCION",
+      entidadId: Number(id),
+      antes: foto.estado,
+      despues: ELIMINADA,
+      usuarioId,
+      datos: foto.datos,
+    });
+    return true;
+  },
+
   /** Borra la suscripción y deja en el historial quién y qué se borró. */
   delete: async (id, usuarioId = null) => {
     const conn = await db.promise().getConnection();
     try {
       await conn.beginTransaction();
-      const foto = (await fotosSuscripcionTx(conn, [Number(id)])).get(Number(id));
-      if (!foto) {
+      const borrada = await Suscripcion.eliminarTx(conn, id, usuarioId);
+      if (!borrada) {
         await conn.rollback();
         return false;
       }
-      await conn.query("DELETE FROM suscripcion WHERE SuscripcionId = ?", [id]);
-      await registrarCambioTx(conn, {
-        entidad: "SUSCRIPCION",
-        entidadId: Number(id),
-        antes: foto.estado,
-        despues: ELIMINADA,
-        usuarioId,
-        datos: foto.datos,
-      });
       await conn.commit();
       return true;
     } catch (err) {

@@ -388,6 +388,31 @@ exports.anularVenta = async (req, res) => {
   }
 };
 
+// POST /correcciones/pago/:id/anular  { motivo, eliminarSuscripcion? }
+exports.anularCobro = async (req, res) => {
+  const v = validarMotivo(req.body?.motivo);
+  if (v.error) return res.status(400).json({ message: v.error });
+  const eliminarSuscripcion = req.body?.eliminarSuscripcion === true;
+  try {
+    const r = await enTransaccion(async (conn) => {
+      const ctx = await contexto(conn, req.user);
+      return Correccion.anularCobroTx(conn, {
+        pagoId: Number(req.params.id),
+        motivo: v.motivo,
+        usuarioId: req.user.id,
+        autorizar: ctx.autorizar,
+        eliminarSuscripcion,
+      });
+    });
+    res.json({
+      message: r.suscripcionEliminada ? "Cobro anulado y suscripción eliminada" : "Cobro anulado",
+      data: { correccionId: r.correccionId, suscripcionEliminada: r.suscripcionEliminada },
+    });
+  } catch (error) {
+    responderError(res, error, "Error anulando cobro:");
+  }
+};
+
 /**
  * Valida el cuerpo de "cargar venta faltante". Exportado para tests.
  * Exige que lo cobrado sume exactamente el total de los productos: es una

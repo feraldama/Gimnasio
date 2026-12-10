@@ -26,6 +26,7 @@ const {
 const { normalizeRegistroFecha } = require("../utils/registroFecha");
 const { turnoDeMovimiento, turnoDeApertura } = require("../utils/turnoCaja");
 const { confirmarVentaTx, restituirStockVentaTx } = require("./ventaTx");
+const Suscripcion = require("./suscripcion.model");
 const {
   TIPO_GASTO_APERTURA,
   TIPO_GASTO_CIERRE,
@@ -360,7 +361,42 @@ async function anularPagoVinculadoTx(conn, { pagoId, motivo, usuarioId, autoriza
     antes: { pago, movimientos: movs },
     despues: { ajusteCajon: ajuste },
   });
-  return { correccionId, turno };
+  return { correccionId, turno, pago, ajusteCajon: ajuste };
+}
+
+/**
+ * Anula un cobro de gimnasio desde Corrección de caja y, si se pide, borra
+ * también la suscripción (caso de una suscripción cargada dos veces). Todo
+ * en la transacción del caller: si la suscripción tiene otros cobros, no se
+ * anula nada.
+ */
+async function anularCobroTx(conn, { pagoId, motivo, usuarioId, autorizar, eliminarSuscripcion }) {
+  const r = await anularPagoVinculadoTx(conn, { pagoId, motivo, usuarioId, autorizar });
+  if (!r) {
+    throw errorNegocio(
+      409,
+      "Este cobro no tiene un movimiento de caja vinculado: anulalo desde Gimnasio → Pagos"
+    );
+  }
+  if (!eliminarSuscripcion) return { ...r, suscripcionEliminada: null };
+
+  const suscripcionId = Number(r.pago.SuscripcionId);
+  const [otros] = await conn.query(
+    "SELECT COUNT(*) AS n FROM pago WHERE SuscripcionId = ?",
+    [suscripcionId]
+  );
+  if (Number(otros[0].n) > 0) {
+    throw errorNegocio(
+      409,
+      "La suscripción tiene otros cobros: anulá sólo este cobro, sin borrar la suscripción."
+    );
+  }
+  await Suscripcion.eliminarTx(conn, suscripcionId, usuarioId);
+  await conn.query(
+    `UPDATE correccioncaja SET CorreccionCajaDespues = ?::jsonb WHERE CorreccionCajaId = ?`,
+    [JSON.stringify({ ajusteCajon: r.ajusteCajon, suscripcionEliminada: suscripcionId }), r.correccionId]
+  );
+  return { ...r, suscripcionEliminada: suscripcionId };
 }
 
 /** Fecha local "YYYY-MM-DD HH:MM:SS" (las columnas son TIMESTAMP sin zona). */
@@ -697,6 +733,7 @@ module.exports = {
   cambiarMedioTx,
   anularVentaTx,
   anularPagoVinculadoTx,
+  anularCobroTx,
   cargarVentaEnTurnoTx,
   cargarEgresoEnTurnoTx,
   errorNegocio,

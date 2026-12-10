@@ -193,6 +193,19 @@ export const anularVentaCorreccion = async (ventaId: number, motivo: string) => 
   }
 };
 
+export const anularCobroCorreccion = async (
+  pagoId: number,
+  motivo: string,
+  eliminarSuscripcion: boolean
+) => {
+  try {
+    const r = await api.post(`/correcciones/pago/${pagoId}/anular`, { motivo, eliminarSuscripcion });
+    return r.data;
+  } catch (e) {
+    lanzar(e, "No se pudo anular el cobro");
+  }
+};
+
 export const cargarVentaFaltante = async (
   aperturaId: number,
   data: VentaFaltanteInput

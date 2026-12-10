@@ -26,6 +26,7 @@ import BotonTicketCierre from "../../components/common/Button/BotonTicketCierre"
 import { useFocusTrap } from "../../hooks/useFocusTrap";
 import {
   anularVentaCorreccion,
+  anularCobroCorreccion,
   cambiarMedioMovimiento,
   cargarEgresoFaltante,
   corregirMontoDeclarado,
@@ -35,6 +36,7 @@ import {
   getTurnosParaCorreccion,
   type CorreccionRegistrada,
   type Medio,
+  type PagoTurno,
   type RegistroTurno,
   type TurnoDetalle,
   type TurnosResponse,
@@ -349,6 +351,7 @@ export default function CorreccionCajaPage() {
 type Accion =
   | { tipo: "medio"; registro: RegistroTurno; tipoMov: TipoMov }
   | { tipo: "anular"; venta: VentaTurno }
+  | { tipo: "anularCobro"; pago: PagoTurno }
   | { tipo: "cargar" }
   | { tipo: "egreso" }
   | { tipo: "declarado" };
@@ -515,6 +518,16 @@ function DetalleTurno({ aperturaId, onCambio }: { aperturaId: number; onCambio: 
                           >
                             Medio
                           </Button>
+                          {tipo === "PAGO" && pagos.get(Number(r.PagoId)) && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              leftIcon={TrashIcon}
+                              onClick={() => setAccion({ tipo: "anularCobro", pago: pagos.get(Number(r.PagoId))! })}
+                            >
+                              Anular
+                            </Button>
+                          )}
                           {tipo === "VENTA" && venta && (
                             <Button
                               size="sm"
@@ -572,6 +585,14 @@ function DetalleTurno({ aperturaId, onCambio }: { aperturaId: number; onCambio: 
           venta={accion.venta}
           onClose={() => setAccion(null)}
           onHecho={() => despuesDeCorregir("Venta anulada")}
+        />
+      )}
+      {accion?.tipo === "anularCobro" && (
+        <ModalAnularCobro
+          detalle={data}
+          pago={accion.pago}
+          onClose={() => setAccion(null)}
+          onHecho={(mensaje) => despuesDeCorregir(mensaje)}
         />
       )}
       {accion?.tipo === "cargar" && (
@@ -632,7 +653,10 @@ function textoCorreccion(c: CorreccionRegistrada) {
   if (c.CorreccionCajaEntidad === "TURNO") return "creó este turno para un día en que no se abrió la caja";
   const que = c.CorreccionCajaEntidad === "PAGO" ? `el cobro #${id}` : `la venta N° ${id}`;
   if (accion === "METODO") return `cambió el medio de ${que}`;
-  if (accion === "ANULAR") return `anuló ${que}`;
+  if (accion === "ANULAR") {
+    const sus = (c.CorreccionCajaDespues as { suscripcionEliminada?: number } | null)?.suscripcionEliminada;
+    return sus ? `anuló ${que} y eliminó la suscripción #${sus}` : `anuló ${que}`;
+  }
   if (accion === "CARGAR") return `cargó ${que}`;
   return `${accion} ${que}`;
 }
@@ -882,6 +906,75 @@ function ModalAnular({
           disabled={enviando || motivo.trim().length < 5}
         >
           {enviando ? "Anulando…" : "Anular venta"}
+        </Button>
+      </div>
+    </Modal>
+  );
+}
+
+function ModalAnularCobro({
+  detalle,
+  pago,
+  onClose,
+  onHecho,
+}: {
+  detalle: TurnoDetalle;
+  pago: PagoTurno;
+  onClose: () => void;
+  onHecho: (mensaje: string) => void;
+}) {
+  const [motivo, setMotivo] = useState("");
+  // Caso típico: una suscripción cargada dos veces. Se puede destildar para
+  // anular sólo el cobro.
+  const [eliminarSuscripcion, setEliminarSuscripcion] = useState(true);
+  const { enviando, error, enviar } = useEnvio();
+  const registrosDespues = detalle.registros.filter((r) => Number(r.PagoId) !== pago.PagoId);
+  const socio = nombre(pago.ClienteNombre, pago.ClienteApellido) || "Socio";
+  const plan = pago.PlanNombre || `suscripción #${pago.SuscripcionId}`;
+
+  return (
+    <Modal titulo={`Anular cobro #${pago.PagoId}`} onClose={onClose} bloqueado={enviando}>
+      <div className="text-sm text-text">
+        <p className="font-medium">
+          {socio} · {plan}
+        </p>
+        <p className="text-text-muted">
+          Gs. {formatMiles(pago.PagoMonto)}. Se quita el cobro y su movimiento de este turno.
+        </p>
+      </div>
+      <label className="flex cursor-pointer items-start gap-2 text-sm text-text">
+        <input
+          type="checkbox"
+          className="mt-0.5"
+          checked={eliminarSuscripcion}
+          onChange={(e) => setEliminarSuscripcion(e.target.checked)}
+          disabled={enviando}
+        />
+        <span>
+          Eliminar también la suscripción #{pago.SuscripcionId} ({plan})
+          <span className="block text-xs text-text-muted">
+            Para una suscripción cargada dos veces. Si tiene otros cobros no se elimina.
+          </span>
+        </span>
+      </label>
+      <CampoMotivo value={motivo} onChange={setMotivo} />
+      <Vista detalle={detalle} registrosDespues={registrosDespues} />
+      {error && <p className="text-sm text-danger-700">{error}</p>}
+      <div className="flex justify-end gap-2">
+        <Button variant="ghost" onClick={onClose} disabled={enviando}>
+          Cancelar
+        </Button>
+        <Button
+          variant="danger"
+          onClick={() =>
+            enviar(
+              () => anularCobroCorreccion(pago.PagoId, motivo, eliminarSuscripcion),
+              () => onHecho(eliminarSuscripcion ? "Cobro anulado y suscripción eliminada" : "Cobro anulado")
+            )
+          }
+          disabled={enviando || motivo.trim().length < 5}
+        >
+          {enviando ? "Anulando…" : "Anular cobro"}
         </Button>
       </div>
     </Modal>
