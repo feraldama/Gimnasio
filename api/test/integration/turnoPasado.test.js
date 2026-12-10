@@ -171,6 +171,35 @@ describe(
       assert.match(r.body.message, /superpone/i);
     });
 
+    test("se superpone con un turno largo que abrió días antes: 409", async () => {
+      const p = (n) => String(n).padStart(2, "0");
+      const local = (d) =>
+        `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:00`;
+      const hace4 = new Date();
+      hace4.setDate(hace4.getDate() - 4);
+      hace4.setHours(8, 0, 0, 0);
+      const ayer20 = new Date();
+      ayer20.setDate(ayer20.getDate() - 1);
+      ayer20.setHours(20, 0, 0, 0);
+      const ids = [];
+      for (const [fecha, tipo] of [[hace4, 2], [ayer20, 1]]) {
+        const ins = await q(
+          `INSERT INTO registrodiariocaja (CajaId, RegistroDiarioCajaFecha, TipoGastoId,
+             TipoGastoGrupoId, RegistroDiarioCajaDetalle, RegistroDiarioCajaMonto, UsuarioId)
+           VALUES (?, ?, ?, 2, 'TEST turno largo', 0, ?)`,
+          [cajaId, local(fecha), tipo, otro]
+        );
+        ids.push(ins.insertId);
+      }
+      try {
+        const r = await crear(admin, body({ horaApertura: "14:00", horaCierre: "16:00" }));
+        assert.equal(r.status, 409, JSON.stringify(r.body));
+        assert.match(r.body.message, /superpone/i);
+      } finally {
+        for (const id of ids) await q("DELETE FROM registrodiariocaja WHERE RegistroDiarioCajaId = ?", [id]);
+      }
+    });
+
     test("se le carga un egreso con la corrección existente y el ticket cuadra", async () => {
       const e = await llamar(ctrl.cargarEgreso, {
         user: admin,

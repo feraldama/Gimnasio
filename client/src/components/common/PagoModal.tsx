@@ -44,8 +44,9 @@ const PagoModal: React.FC<PagoModalProps> = ({
     }
   }, [show]);
 
+  // El grupo 2 (apertura/cierre de caja) lo rechaza el servidor: no se ofrece.
   const gruposFiltrados = tiposGastoGrupo.filter(
-    (g) => g.TipoGastoId === tipoGastoId
+    (g) => g.TipoGastoId === tipoGastoId && g.TipoGastoGrupoId !== 2
   );
 
   const handleSubmit = async (e: React.FormEvent) => {

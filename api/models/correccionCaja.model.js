@@ -613,9 +613,9 @@ async function crearTurnoPasadoTx(conn, { usuarioId, turno, motivo }) {
     throw errorNegocio(409, "Tenés un turno abierto en otra caja. Cerralo antes de cargar un día anterior.");
   }
 
-  // Superposición con otro turno de la misma caja (se mira desde dos días
-  // antes para no recorrer toda la historia).
-  const desde = new Date(turno.aperturaFecha.getTime() - 2 * 86400000);
+  // Superposición con otro turno de la misma caja: cualquier apertura previa
+  // al cierre nuevo cuyo cierre caiga después de la apertura nueva. Sin cota
+  // inferior de fecha, porque un turno puede haber abierto días antes.
   const [previos] = await conn.query(
     `SELECT a.RegistroDiarioCajaFecha AS ap,
             (SELECT c.RegistroDiarioCajaFecha FROM registrodiariocaja c
@@ -625,9 +625,9 @@ async function crearTurnoPasadoTx(conn, { usuarioId, turno, motivo }) {
              ORDER BY c.RegistroDiarioCajaId LIMIT 1) AS ci
      FROM registrodiariocaja a
      WHERE a.CajaId = ? AND a.TipoGastoId = ? AND a.TipoGastoGrupoId = ?
-       AND a.RegistroDiarioCajaFecha >= ? AND a.RegistroDiarioCajaFecha < ?`,
+       AND a.RegistroDiarioCajaFecha < ?`,
     [TIPO_GASTO_CIERRE, TIPO_GASTO_GRUPO_CAJA, turno.cajaId, TIPO_GASTO_APERTURA,
-     TIPO_GASTO_GRUPO_CAJA, desde, turno.cierreFecha]
+     TIPO_GASTO_GRUPO_CAJA, turno.cierreFecha]
   );
   const seSuperpone = previos.some((p) => p.ci && new Date(p.ci) > turno.aperturaFecha);
   if (seSuperpone) {
