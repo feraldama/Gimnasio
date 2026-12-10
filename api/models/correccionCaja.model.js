@@ -371,6 +371,20 @@ async function anularPagoVinculadoTx(conn, { pagoId, motivo, usuarioId, autoriza
  * anula nada.
  */
 async function anularCobroTx(conn, { pagoId, motivo, usuarioId, autorizar, eliminarSuscripcion }) {
+  // Si se va a borrar la suscripción, se bloquea ANTES que la caja, en el
+  // mismo orden que un cobro (pago en la suscripción y después la caja). Con
+  // el orden al revés, un cobro simultáneo y esta anulación se esperaban
+  // mutuamente y Postgres abortaba uno (deadlock). Así un cobro que entra a
+  // la vez espera a esto, o esto lo espera y lo cuenta: 409 de abajo.
+  if (eliminarSuscripcion) {
+    const [ps] = await conn.query("SELECT SuscripcionId FROM pago WHERE PagoId = ?", [pagoId]);
+    if (ps[0]) {
+      await conn.query(
+        "SELECT SuscripcionId FROM suscripcion WHERE SuscripcionId = ? FOR UPDATE",
+        [ps[0].SuscripcionId]
+      );
+    }
+  }
   const r = await anularPagoVinculadoTx(conn, { pagoId, motivo, usuarioId, autorizar });
   if (!r) {
     throw errorNegocio(
@@ -381,10 +395,6 @@ async function anularCobroTx(conn, { pagoId, motivo, usuarioId, autorizar, elimi
   if (!eliminarSuscripcion) return { ...r, suscripcionEliminada: null };
 
   const suscripcionId = Number(r.pago.SuscripcionId);
-  // Bloquea la suscripción antes de contar: un cobro que entra a la vez
-  // espera a que esto termine (o esto espera al cobro y lo cuenta), y la
-  // respuesta es el 409 de abajo en vez de un error de clave foránea.
-  await conn.query("SELECT SuscripcionId FROM suscripcion WHERE SuscripcionId = ? FOR UPDATE", [suscripcionId]);
   const [otros] = await conn.query(
     "SELECT COUNT(*) AS n FROM pago WHERE SuscripcionId = ?",
     [suscripcionId]

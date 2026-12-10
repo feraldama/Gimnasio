@@ -244,6 +244,45 @@ describe(
       assert.equal((await anular(admin, pagoId, { motivo: "Limpieza del test" })).status, 200);
     });
 
+    test("cobro simultáneo en el orden inverso: 409, sin bloqueo mutuo", async () => {
+      // Orden de un cobro: pago (bloquea la suscripción) y después la caja.
+      // La anulación tiene que tomar los locks en ese mismo orden; si toma la
+      // caja primero, los dos se esperan y Postgres aborta uno (40P01).
+      const { pagoId, suscripcionId } = await nuevoCobro();
+      const traba = await db.promise().getConnection();
+      const cobroNuevo = await db.promise().getConnection();
+      try {
+        // Retiene la suscripción sin impedir que se inserte un pago en ella.
+        await traba.beginTransaction();
+        await traba.query("SELECT SuscripcionId FROM suscripcion WHERE SuscripcionId = ? FOR NO KEY UPDATE", [suscripcionId]);
+        const enCurso = anular(admin, pagoId, { motivo: "Suscripción duplicada", eliminarSuscripcion: true });
+        await new Promise((r) => setTimeout(r, 300));
+        // Un cobro entra: pago en la suscripción y después necesita la caja.
+        await cobroNuevo.beginTransaction();
+        await cobroNuevo.query(
+          `INSERT INTO pago (SuscripcionId, PagoMonto, PagoTipo, PagoFecha, PagoUsuarioId)
+           VALUES (?, 1000, 'TR', CURRENT_DATE, ?)`,
+          [suscripcionId, admin.id]
+        );
+        const cajaDelCobro = cobroNuevo
+          .query("SELECT CajaId FROM caja WHERE CajaId = ? FOR KEY SHARE", [ids.caja])
+          .then(() => cobroNuevo.commit());
+        await new Promise((r) => setTimeout(r, 300));
+        await traba.commit();
+        await cajaDelCobro;
+        const r = await enCurso;
+        assert.equal(r.status, 409, JSON.stringify(r.body));
+        assert.match(r.body.message, /otros cobros/i);
+        assert.equal(await cuenta("SELECT COUNT(*) AS n FROM pago WHERE PagoId = ?", [pagoId]), 1);
+      } finally {
+        await traba.rollback().catch(() => {});
+        await cobroNuevo.rollback().catch(() => {});
+        traba.release();
+        cobroNuevo.release();
+      }
+      assert.equal((await anular(admin, pagoId, { motivo: "Limpieza del test" })).status, 200);
+    });
+
     test("un cobro sin movimiento de caja vinculado: 409", async () => {
       const { pagoId } = await nuevoCobro({ conMovimiento: false });
       const r = await anular(admin, pagoId, { motivo: "Cobro duplicado" });
