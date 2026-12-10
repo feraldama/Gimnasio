@@ -414,6 +414,91 @@ const RegistroDiarioCaja = {
     }
   },
 
+  /**
+   * Pago o ingreso desde el POS sobre la caja abierta del usuario, en UNA
+   * transacción: el movimiento y el ajuste del cajón van juntos o no van.
+   * `pago` viene validado por utils/pagoCaja.js (validarPagoCaja).
+   *
+   * La caja es la de la última apertura del usuario, y tiene que seguir
+   * abierta (sin cierre posterior en esa caja). La fecha es la del momento:
+   * para cargar un día que ya pasó está Corrección de caja.
+   *
+   * Errores de negocio con `status` (409 sin caja abierta, 400 grupo
+   * inexistente) para que el controlador devuelva el mensaje.
+   */
+  registrarPagoTx: async ({ usuarioId, pago }) => {
+    const negocio = (status, message) =>
+      Object.assign(new Error(message), { status });
+    const conn = await db.promise().getConnection();
+    try {
+      await conn.beginTransaction();
+
+      const [aperturas] = await conn.query(
+        `SELECT RegistroDiarioCajaId AS id, CajaId FROM registrodiariocaja
+         WHERE UsuarioId = ? AND TipoGastoId = ? AND TipoGastoGrupoId = ?
+         ORDER BY RegistroDiarioCajaId DESC LIMIT 1`,
+        [usuarioId, TIPO_GASTO_APERTURA, TIPO_GASTO_GRUPO_CAJA]
+      );
+      const apertura = aperturas[0];
+      const sinCaja = () =>
+        negocio(409, "No tenés una caja abierta. Abrí tu caja antes de registrar un pago.");
+      if (!apertura) throw sinCaja();
+      const cajaId = Number(apertura.CajaId ?? apertura.cajaid);
+      const aperturaId = Number(apertura.id);
+
+      // Mismo candado que la apertura/cierre y las correcciones: si el cierre
+      // está en curso, se espera y se ve la caja ya cerrada.
+      await conn.query("SELECT CajaId FROM caja WHERE CajaId = ? FOR UPDATE", [cajaId]);
+      const [cierres] = await conn.query(
+        `SELECT RegistroDiarioCajaId FROM registrodiariocaja
+         WHERE CajaId = ? AND TipoGastoId = ? AND TipoGastoGrupoId = ?
+           AND RegistroDiarioCajaId > ? LIMIT 1`,
+        [cajaId, TIPO_GASTO_CIERRE, TIPO_GASTO_GRUPO_CAJA, aperturaId]
+      );
+      if (cierres.length) throw sinCaja();
+
+      const [grupos] = await conn.query(
+        "SELECT 1 AS ok FROM tipogastogrupo WHERE TipoGastoId = ? AND TipoGastoGrupoId = ?",
+        [pago.TipoGastoId, pago.TipoGastoGrupoId]
+      );
+      if (!grupos.length) {
+        throw negocio(400, "El tipo de gasto elegido no existe. Recargá la pantalla y volvé a elegirlo.");
+      }
+
+      const [ins] = await conn.query(
+        `INSERT INTO registrodiariocaja (
+           CajaId, RegistroDiarioCajaFecha, TipoGastoId, TipoGastoGrupoId,
+           RegistroDiarioCajaDetalle, RegistroDiarioCajaMonto, UsuarioId
+         ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+          cajaId,
+          normalizeRegistroFecha(null),
+          pago.TipoGastoId,
+          pago.TipoGastoGrupoId,
+          pago.detalle,
+          pago.monto,
+          usuarioId,
+        ]
+      );
+      const signo = pago.TipoGastoId === TIPO_GASTO_CIERRE ? -1 : 1;
+      await conn.query(
+        "UPDATE Caja SET CajaMonto = CajaMonto + ? WHERE CajaId = ?",
+        [signo * pago.monto, cajaId]
+      );
+      const [filas] = await conn.query(
+        "SELECT * FROM registrodiariocaja WHERE RegistroDiarioCajaId = ?",
+        [ins.insertId]
+      );
+      await conn.commit();
+      return filas[0];
+    } catch (err) {
+      await conn.rollback().catch(() => {});
+      throw err;
+    } finally {
+      conn.release();
+    }
+  },
+
   getUltimaApertura: (cajaId) => {
     return new Promise((resolve, reject) => {
       db.query(

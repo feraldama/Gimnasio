@@ -1,11 +1,8 @@
 import React, { useState, useEffect, useRef } from "react";
 import { useFocusTrap } from "../../hooks/useFocusTrap";
-import { createRegistroDiarioCaja } from "../../services/registros.service";
 import { getTiposGasto } from "../../services/tipogasto.service";
 import { getTiposGastoGrupo } from "../../services/tipogastogrupo.service";
-import { updateCajaMonto } from "../../services/cajas.service";
-import { getEstadoAperturaPorUsuario } from "../../services/registrodiariocaja.service";
-import { getCajaById } from "../../services/cajas.service";
+import { registrarPagoCaja } from "../../services/registrodiariocaja.service";
 import Swal from "sweetalert2";
 import { formatMiles } from "../../utils/utils";
 
@@ -32,7 +29,6 @@ const PagoModal: React.FC<PagoModalProps> = ({
   cajaAperturada,
   usuario,
 }) => {
-  const [fecha, setFecha] = useState("");
   const [tipoGastoId, setTipoGastoId] = useState<number | "">("");
   const [tipoGastoGrupoId, setTipoGastoGrupoId] = useState<number | "">("");
   const [detalle, setDetalle] = useState("");
@@ -43,11 +39,6 @@ const PagoModal: React.FC<PagoModalProps> = ({
 
   useEffect(() => {
     if (show) {
-      const hoy = new Date();
-      const yyyy = hoy.getFullYear();
-      const mm = String(hoy.getMonth() + 1).padStart(2, "0");
-      const dd = String(hoy.getDate()).padStart(2, "0");
-      setFecha(`${yyyy}-${mm}-${dd}`);
       getTiposGasto().then(setTiposGasto);
       getTiposGastoGrupo().then(setTiposGastoGrupo);
     }
@@ -63,47 +54,29 @@ const PagoModal: React.FC<PagoModalProps> = ({
     if (submitting) return; // evita doble registro de caja
     setSubmitting(true);
     try {
-      await createRegistroDiarioCaja({
-        CajaId: cajaAperturada.CajaId,
-        RegistroDiarioCajaFecha: fecha,
-        TipoGastoId: tipoGastoId,
-        TipoGastoGrupoId: tipoGastoGrupoId,
+      // Una sola llamada: el servidor usa la caja abierta del usuario, graba
+      // el movimiento con la hora actual y ajusta el cajón en una transacción.
+      await registrarPagoCaja({
+        TipoGastoId: Number(tipoGastoId),
+        TipoGastoGrupoId: Number(tipoGastoGrupoId),
         RegistroDiarioCajaDetalle: detalle,
-        RegistroDiarioCajaMonto: monto,
-        UsuarioId: usuario.id,
+        RegistroDiarioCajaMonto: Number(monto),
       });
-      // Obtener el monto actualizado de la caja aperturada por el usuario
-      const estado = await getEstadoAperturaPorUsuario(usuario.id);
-      const cajaAperturadaId = estado.cajaId;
-      const cajaActualizada = await getCajaById(cajaAperturadaId);
-      const cajaMontoActual = cajaActualizada.CajaMonto;
-      if (tipoGastoId === 1) {
-        // Restar el monto
-        await updateCajaMonto(
-          cajaAperturadaId,
-          Number(cajaMontoActual) - Number(monto)
-        );
-      } else if (tipoGastoId === 2) {
-        // Sumar el monto
-        await updateCajaMonto(
-          cajaAperturadaId,
-          Number(cajaMontoActual) + Number(monto)
-        );
-      }
       Swal.fire(
         "Pago registrado",
         "El pago fue registrado correctamente",
         "success"
       );
       handleClose();
-      setFecha("");
       setTipoGastoId("");
       setTipoGastoGrupoId("");
       setDetalle("");
       setMonto("");
     } catch (err: unknown) {
+      // El servicio tira el cuerpo de la respuesta ({ message }), no un Error.
       const errorMsg =
-        err instanceof Error ? err.message : "No se pudo registrar el pago";
+        (err as { message?: string } | null)?.message ||
+        "No se pudo registrar el pago";
       Swal.fire("Error", errorMsg, "error");
     } finally {
       setSubmitting(false);
@@ -153,18 +126,6 @@ const PagoModal: React.FC<PagoModalProps> = ({
         </h2>
         <form onSubmit={handleSubmit}>
           <div className="grid grid-cols-1 gap-4 mb-4">
-            <div>
-              <label className="block text-xs font-semibold text-gray-500 mb-1">
-                Fecha
-              </label>
-              <input
-                type="date"
-                value={fecha}
-                onChange={(e) => setFecha(e.target.value)}
-                required
-                className="w-full border border-gray-200 rounded px-2 py-1 text-sm"
-              />
-            </div>
             <div>
               <label className="block text-xs font-semibold text-gray-500 mb-1">
                 Tipo de Gasto

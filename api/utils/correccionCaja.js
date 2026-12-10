@@ -382,6 +382,7 @@ module.exports = {
   deltaEfectivo,
   validarMotivo,
   validarEgresoFaltante,
+  DETALLE_MAX,
   dentroDePlazo,
   evaluarPermisoCorreccion,
 };

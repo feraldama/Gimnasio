@@ -104,7 +104,8 @@ const AJUSTAN_CAJA_MONTO = [
 
 // Tipos de gasto y sus grupos: se eligen desde el registro diario de caja y
 // el modal de pagos, no sólo desde su pantalla de administración.
-const LECTORES_TIPOGASTO = ["TIPOSGASTO", "REGISTRODIARIOCAJA", "PAGOS"];
+// NUEVAVENTA: el botón "Pagos" del POS elige tipo y grupo de gasto.
+const LECTORES_TIPOGASTO = ["TIPOSGASTO", "REGISTRODIARIOCAJA", "PAGOS", "NUEVAVENTA"];
 
 // Proveedores no tiene menú propio: se administran desde Compras.
 const PROVEEDORES = ["COMPRAS", "NUEVACOMPRA"];

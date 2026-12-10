@@ -56,3 +56,22 @@ export const getEstadoAperturaPorUsuario = async (
     );
   }
 };
+
+// Pago o ingreso desde el POS sobre la caja abierta del usuario. El servidor
+// busca la caja, graba el movimiento y ajusta el cajón en una transacción.
+export interface PagoCajaInput {
+  TipoGastoId: number;
+  TipoGastoGrupoId: number;
+  RegistroDiarioCajaDetalle: string;
+  RegistroDiarioCajaMonto: number;
+}
+
+export const registrarPagoCaja = async (data: PagoCajaInput) => {
+  try {
+    const response = await api.post("/registrodiariocaja/pago", data);
+    return response.data;
+  } catch (error) {
+    const axiosError = error as AxiosError<{ message?: string }>;
+    throw axiosError.response?.data || { message: "No se pudo registrar el pago" };
+  }
+};

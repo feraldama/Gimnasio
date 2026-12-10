@@ -127,14 +127,13 @@ exports.updateMonto = async (req, res) => {
     if (typeof CajaMonto !== "number") {
       return res.status(400).json({ message: "Monto inválido" });
     }
-    await db.query("UPDATE Caja SET CajaMonto = ? WHERE CajaId = ?", [
-      CajaMonto,
-      id,
-    ]);
-    const updatedCaja = await db.query("SELECT * FROM Caja WHERE CajaId = ?", [
-      id,
-    ]);
-    res.json(updatedCaja[0]);
+    // db.query es la API de callback (no devuelve nada): con `await` el
+    // SELECT quedaba undefined y respondía 500 aunque el UPDATE se hiciera.
+    const sql = db.promise();
+    await sql.query("UPDATE Caja SET CajaMonto = ? WHERE CajaId = ?", [CajaMonto, id]);
+    const [filas] = await sql.query("SELECT * FROM Caja WHERE CajaId = ?", [id]);
+    if (!filas.length) return res.status(404).json({ message: "Caja no encontrada" });
+    res.json(filas[0]);
   } catch (error) {
     console.error(error);
     sendError(res, error, 500);

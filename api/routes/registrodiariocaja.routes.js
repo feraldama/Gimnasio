@@ -3,6 +3,7 @@ const router = express.Router();
 const registroDiarioCajaController = require("../controllers/registrodiariocaja.controller");
 const authMiddleware = require("../middlewares/auth");
 const requirePerm = require("../middlewares/permission");
+const { requireAnyPerm } = requirePerm;
 
 router.use(authMiddleware);
 
@@ -37,6 +38,14 @@ router.get(
   requirePerm("REGISTRODIARIOCAJA", "leer"),
   registroDiarioCajaController.getById
 );
+// Pago/ingreso desde el POS: lo usa quien vende (NUEVAVENTA) además de quien
+// opera el registro diario. Va antes de las rutas con :id.
+router.post(
+  "/pago",
+  requireAnyPerm(["REGISTRODIARIOCAJA", "NUEVAVENTA"], "crear"),
+  registroDiarioCajaController.registrarPago
+);
+
 router.post(
   "/",
   requirePerm("REGISTRODIARIOCAJA", "crear"),

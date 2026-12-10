@@ -4,6 +4,7 @@ const Correccion = require("../models/correccionCaja.model");
 const { contexto } = require("../utils/contextoCorreccion");
 const { validarMotivo } = require("../utils/correccionCaja");
 const { sendError } = require("../utils/errors");
+const { validarPagoCaja } = require("../utils/pagoCaja");
 const {
   evaluarAperturaCierre,
   esSolicitudDeApertura,
@@ -153,6 +154,28 @@ exports.create = async (req, res) => {
   } catch (error) {
     console.error(error);
     sendError(res, error, 400);
+  }
+};
+
+// POST /registrodiariocaja/pago
+// Pago o ingreso desde el POS sobre la caja abierta del usuario (salario, un
+// gasto chico). Una transacción: el movimiento y el ajuste del cajón van
+// juntos. Ver utils/pagoCaja.js.
+exports.registrarPago = async (req, res) => {
+  const v = validarPagoCaja(req.body);
+  if (v.error) return res.status(400).json({ message: v.error });
+  try {
+    const registro = await RegistroDiarioCaja.registrarPagoTx({
+      usuarioId: req.user.id,
+      pago: v.pago,
+    });
+    res.status(201).json({ message: "Pago registrado", data: registro });
+  } catch (error) {
+    if (error?.status) {
+      return res.status(error.status).json({ message: error.message });
+    }
+    console.error("Error registrando pago desde el POS:", error);
+    sendError(res, error, 500);
   }
 };
 
