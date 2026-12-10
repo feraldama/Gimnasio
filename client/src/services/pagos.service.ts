@@ -61,9 +61,12 @@ export const createPagoLote = async (loteData: Record<string, unknown>) => {
  * idéntica entre PagosPage y SuscripcionesPage.
  */
 export const submitPagos = async (
-  pagoData: Record<string, unknown> | Record<string, unknown>[]
+  pagoData: Record<string, unknown> | Record<string, unknown>[],
+  confirmarDuplicado = false
 ) => {
   const pagos = Array.isArray(pagoData) ? pagoData : [pagoData];
+  // Sólo se manda cuando el cajero confirmó el aviso de suscripción duplicada.
+  const confirmacion = confirmarDuplicado ? { ConfirmarDuplicado: true } : {};
   if (pagos.length > 1) {
     const first = pagos[0];
     const loteData: Record<string, unknown> = {
@@ -81,9 +84,9 @@ export const submitPagos = async (
       loteData.SuscripcionFechaInicio = first.SuscripcionFechaInicio;
       loteData.SuscripcionFechaFin = first.SuscripcionFechaFin;
     }
-    return createPagoLote(loteData);
+    return createPagoLote({ ...loteData, ...confirmacion });
   }
-  return createPago(pagos[0]);
+  return createPago({ ...pagos[0], ...confirmacion });
 };
 
 export const updatePago = async (

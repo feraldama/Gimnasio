@@ -284,6 +284,32 @@ const Suscripcion = {
   },
 
   /**
+   * Otra suscripción no cancelada del socio, del mismo plan, que se superpone
+   * en fechas con [inicio, fin]. Una renovación que empieza el día que vence
+   * la anterior no cuenta (comparación estricta). `conn` es una conexión o
+   * `db.promise()`. Devuelve null o { SuscripcionId, PlanNombre, inicio, fin }
+   * con las fechas en DD/MM/AAAA.
+   */
+  buscarSuperpuesta: async (conn, { clienteId, planId, inicio, fin }) => {
+    if (!clienteId || !planId || !inicio || !fin) return null;
+    const [rows] = await conn.query(
+      `SELECT s.SuscripcionId, p.PlanNombre,
+              to_char(s.SuscripcionFechaInicio, 'DD/MM/YYYY') AS inicio,
+              to_char(s.SuscripcionFechaFin, 'DD/MM/YYYY') AS fin
+       FROM suscripcion s
+       JOIN plan p ON p.PlanId = s.PlanId
+       WHERE s.ClienteId = ? AND s.PlanId = ?
+         AND s.SuscripcionEstado <> 'C'
+         AND s.SuscripcionFechaInicio < ?::date
+         AND s.SuscripcionFechaFin > ?::date
+       ORDER BY s.SuscripcionFechaFin DESC
+       LIMIT 1`,
+      [clienteId, planId, fin, inicio]
+    );
+    return rows[0] || null;
+  },
+
+  /**
    * Borra la suscripción dentro de la transacción del caller y deja en el
    * historial quién y qué se borró. Devuelve false si no existe.
    */

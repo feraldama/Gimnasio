@@ -13,6 +13,7 @@ import CrearPagoModal, {
 } from "../../components/pagos/CrearPagoModal";
 import Pagination from "../../components/common/Pagination";
 import Swal from "sweetalert2";
+import { conConfirmacionSuperpuesta } from "../../utils/confirmarSuperpuesta";
 import { usePermiso } from "../../hooks/usePermiso";
 import { PermissionDenied } from "../../components/common/ui";
 import { addDaysLocal, todayLocalISO } from "../../utils/utils";
@@ -303,7 +304,8 @@ export default function SuscripcionesPage() {
 
   const handlePagoSubmit = async (pagoData: PagoSubmitData) => {
     try {
-      await submitPagos(pagoData);
+      const r = await conConfirmacionSuperpuesta((c) => submitPagos(pagoData, c));
+      if (r === null) return;
       setPagoModalOpen(false);
       setRenovarSuscripcion(null);
       Swal.fire({
@@ -334,7 +336,10 @@ export default function SuscripcionesPage() {
         );
         mensaje = "Suscripción actualizada exitosamente";
       } else {
-        const response = await createSuscripcion(suscripcionData);
+        const response = await conConfirmacionSuperpuesta((c) =>
+          createSuscripcion(c ? { ...suscripcionData, ConfirmarDuplicado: true } : { ...suscripcionData })
+        );
+        if (response === null) return;
         mensaje = response.message || "Suscripción creada exitosamente";
       }
       setIsModalOpen(false);

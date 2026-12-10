@@ -27,7 +27,8 @@ import {
   getDashboardGimnasioKpis,
   type DashboardGimnasioKpis,
 } from "../../services/reportes.service";
-import { createPago, createPagoLote } from "../../services/pagos.service";
+import { submitPagos } from "../../services/pagos.service";
+import { conConfirmacionSuperpuesta } from "../../utils/confirmarSuperpuesta";
 import { usePermiso } from "../../hooks/usePermiso";
 import CrearPagoModal, {
   type PagoSubmitData,
@@ -176,28 +177,11 @@ function ProximasAVencer() {
 
   const handlePagoSubmit = async (pagoData: PagoSubmitData) => {
     try {
-      const pagos = Array.isArray(pagoData) ? pagoData : [pagoData];
-      if (pagos.length > 1) {
-        const first = pagos[0];
-        const loteData: Record<string, unknown> = {
-          pagos: pagos.map((p) => ({
-            PagoMonto: p.PagoMonto,
-            PagoTipo: p.PagoTipo,
-            PagoFecha: p.PagoFecha,
-          })),
-        };
-        if (first.SuscripcionId) {
-          loteData.SuscripcionId = first.SuscripcionId;
-        } else {
-          loteData.ClienteId = first.ClienteId;
-          loteData.PlanId = first.PlanId;
-          loteData.SuscripcionFechaInicio = first.SuscripcionFechaInicio;
-          loteData.SuscripcionFechaFin = first.SuscripcionFechaFin;
-        }
-        await createPagoLote(loteData);
-      } else {
-        await createPago(pagos[0]);
-      }
+      // Pago único o lote, con el aviso de suscripción duplicada.
+      const r = await conConfirmacionSuperpuesta((c) =>
+        submitPagos(pagoData, c)
+      );
+      if (r === null) return;
       setPagoModalOpen(false);
       setRenovarSuscripcion(null);
       Swal.fire({

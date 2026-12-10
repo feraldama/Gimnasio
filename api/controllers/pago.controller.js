@@ -7,6 +7,8 @@ const { sendError, esClaveForaneaEnUso } = require("../utils/errors");
 const { obtenerHoraCorte } = require("../utils/diaOperativo");
 const { normalizeRegistroFecha } = require("../utils/registroFecha");
 const { anularPagoVinculadoTx } = require("../models/correccionCaja.model");
+const Suscripcion = require("../models/suscripcion.model");
+const { respuestaSuperpuesta, confirmado } = require("../utils/suscripcionSuperpuesta");
 
 /**
  * Reglas de negocio para cobrar sobre una suscripción (dentro de la
@@ -170,6 +172,19 @@ exports.createLote = async (req, res) => {
       // Cupo: sólo aplica a modalidad CLASES; para MENSUAL/OPEN queda 0.
       const clasesRestantes =
         plan.PlanModalidad === "CLASES" ? plan.PlanCantidadClases || 0 : 0;
+
+      if (!confirmado(req.body)) {
+        const existente = await Suscripcion.buscarSuperpuesta(connection, {
+          clienteId: req.body.ClienteId,
+          planId: req.body.PlanId,
+          inicio: fechaInicio,
+          fin: fechaFin,
+        });
+        if (existente) {
+          await connection.rollback();
+          return res.status(409).json(respuestaSuperpuesta(existente));
+        }
+      }
 
       const [suscResult] = await connection.query(
         `INSERT INTO suscripcion
@@ -342,6 +357,19 @@ exports.create = async (req, res) => {
 
       const clasesRestantes =
         plan.PlanModalidad === "CLASES" ? plan.PlanCantidadClases || 0 : 0;
+
+      if (!confirmado(req.body)) {
+        const existente = await Suscripcion.buscarSuperpuesta(connection, {
+          clienteId: req.body.ClienteId,
+          planId: req.body.PlanId,
+          inicio: fechaInicio,
+          fin: fechaFin,
+        });
+        if (existente) {
+          await connection.rollback();
+          return res.status(409).json(respuestaSuperpuesta(existente));
+        }
+      }
 
       const [suscResult] = await connection.query(
         `INSERT INTO suscripcion

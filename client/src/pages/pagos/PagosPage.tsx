@@ -10,6 +10,7 @@ import {
 import PagosList from "../../components/pagos/PagosList";
 import Pagination from "../../components/common/Pagination";
 import Swal from "sweetalert2";
+import { conConfirmacionSuperpuesta } from "../../utils/confirmarSuperpuesta";
 import { usePermiso } from "../../hooks/usePermiso";
 import { PermissionDenied } from "../../components/common/ui";
 import { useAuth } from "../../contexts/useAuth";
@@ -193,7 +194,8 @@ export default function PagosPage() {
       } else {
         // Single o lote (multi-método) resuelto en el service, en una sola
         // transacción del backend.
-        const response = await submitPagos(pagoData);
+        const response = await conConfirmacionSuperpuesta((c) => submitPagos(pagoData, c));
+        if (response === null) return;
         const n = Array.isArray(pagoData) ? pagoData.length : 1;
         mensaje =
           response?.message ||

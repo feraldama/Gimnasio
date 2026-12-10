@@ -1,5 +1,7 @@
 const Suscripcion = require("../models/suscripcion.model");
 const { sendError, esClaveForaneaEnUso } = require("../utils/errors");
+const db = require("../config/db");
+const { respuestaSuperpuesta, confirmado } = require("../utils/suscripcionSuperpuesta");
 
 exports.getAll = async (req, res) => {
   const limit = parseInt(req.query.limit) || 10;
@@ -47,6 +49,15 @@ exports.getById = async (req, res) => {
 
 exports.create = async (req, res) => {
   try {
+    if (!confirmado(req.body)) {
+      const existente = await Suscripcion.buscarSuperpuesta(db.promise(), {
+        clienteId: req.body?.ClienteId,
+        planId: req.body?.PlanId,
+        inicio: req.body?.SuscripcionFechaInicio,
+        fin: req.body?.SuscripcionFechaFin,
+      });
+      if (existente) return res.status(409).json(respuestaSuperpuesta(existente));
+    }
     const suscripcion = await Suscripcion.create(req.body);
     res
       .status(201)
