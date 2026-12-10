@@ -41,7 +41,16 @@ describe(
           json: (body) => resolve({ status, body }),
         };
         Promise.resolve(
-          ctrl.delete({ params: { id: String(pagoId) }, user: { id: USUARIO } }, res)
+          // Desde S7 de caja-correcciones-winners: motivo obligatorio y, sin
+          // vínculo a caja, sólo un supervisor.
+          ctrl.delete(
+            {
+              params: { id: String(pagoId) },
+              user: { id: USUARIO, isAdmin: "S" },
+              body: { motivo: "Anulación de prueba" },
+            },
+            res
+          )
         ).catch(reject);
       });
 

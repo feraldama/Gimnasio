@@ -102,9 +102,9 @@ export const updatePago = async (
   }
 };
 
-export const deletePago = async (id: string | number) => {
+export const deletePago = async (id: string | number, motivo: string) => {
   try {
-    const response = await api.delete(`/pagos/${id}`);
+    const response = await api.delete(`/pagos/${id}`, { data: { motivo } });
     return response.data;
   } catch (error) {
     const axiosError = error as AxiosError<{ message?: string }>;

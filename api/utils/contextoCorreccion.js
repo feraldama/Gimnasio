@@ -20,13 +20,20 @@ async function tienePermiso(conn, usuarioId, menu, accion) {
   return rows.length > 0;
 }
 
-/** Permisos del usuario + función `autorizar(turno)` para el modelo. */
-async function contexto(conn, user) {
+/**
+ * Permisos del usuario + función `autorizar(turno)` para el modelo.
+ * `opciones.puedeEditarPropio` lo concede quien llama cuando la ruta ya exige
+ * un permiso equivalente (Pagos: PAGOS eliminar permite anular en el propio
+ * turno abierto).
+ */
+async function contexto(conn, user, opciones = {}) {
   const esAdmin = user?.isAdmin === "S";
   const esSupervisor =
     esAdmin || (await tienePermiso(conn, user.id, "CORRECCIONCAJA", "eliminar"));
   const puedeEditarPropio =
-    esSupervisor || (await tienePermiso(conn, user.id, "CORRECCIONCAJA", "editar"));
+    esSupervisor ||
+    opciones.puedeEditarPropio === true ||
+    (await tienePermiso(conn, user.id, "CORRECCIONCAJA", "editar"));
   const plazoDias = await Configuracion.getNumero("CORRECCION_CAJA_DIAS", PLAZO_DEFAULT);
   const hoyISO = todayLocalISO();
 

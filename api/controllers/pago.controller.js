@@ -7,6 +7,8 @@ const { sendError, esClaveForaneaEnUso } = require("../utils/errors");
 const { obtenerHoraCorte } = require("../utils/diaOperativo");
 const { normalizeRegistroFecha } = require("../utils/registroFecha");
 const { anularPagoVinculadoTx } = require("../models/correccionCaja.model");
+const { contexto } = require("../utils/contextoCorreccion");
+const { validarMotivo } = require("../utils/correccionCaja");
 const Suscripcion = require("../models/suscripcion.model");
 const { respuestaSuperpuesta, confirmado } = require("../utils/suscripcionSuperpuesta");
 
@@ -547,19 +549,27 @@ exports.delete = async (req, res) => {
   //
   // Pago sin movimiento vinculado (datos viejos que no se pudieron vincular):
   // comportamiento anterior — egreso en la caja abierta del usuario que anula.
+  //
+  // Mismas reglas que Corrección de caja: motivo obligatorio, plazo y
+  // supervisor para turnos cerrados. La ruta exige PAGOS eliminar, que
+  // alcanza para el propio turno abierto. Sin vínculo: sólo un supervisor.
   if (!req.user?.id) {
     return res.status(401).json({ message: "Usuario no autenticado" });
   }
   const usuarioId = req.user.id;
+  const v = validarMotivo(req.body?.motivo);
+  if (v.error) return res.status(400).json({ message: v.error });
 
   const connection = await db.promise().getConnection();
   try {
     await connection.beginTransaction();
+    const ctx = await contexto(connection, req.user, { puedeEditarPropio: true });
 
     const vinculado = await anularPagoVinculadoTx(connection, {
       pagoId: Number(req.params.id),
-      motivo: "Anulación desde Pagos",
+      motivo: v.motivo,
       usuarioId,
+      autorizar: ctx.autorizar,
     });
     if (vinculado) {
       await connection.commit();
@@ -575,6 +585,11 @@ exports.delete = async (req, res) => {
       return res.status(404).json({ message: "Pago no encontrado" });
     }
     const pago = pagoRows[0];
+    const permiso = ctx.autorizar(null);
+    if (!permiso.ok) {
+      await connection.rollback();
+      return res.status(permiso.status).json({ message: permiso.message });
+    }
 
     const [aperturas] = await connection.query(
       `SELECT RegistroDiarioCajaId, CajaId FROM registrodiariocaja

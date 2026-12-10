@@ -141,8 +141,14 @@ export default function PagosPage() {
   const handleDelete = async (id: string) => {
     Swal.fire({
       title: "¿Anular este pago?",
-      text: "Se registrará un ajuste de egreso en la caja por el mismo monto.",
+      text: "Se quita el cobro y su movimiento de caja. Queda registrado en Corrección de caja con el motivo.",
       icon: "warning",
+      input: "textarea",
+      inputLabel: "Motivo",
+      inputPlaceholder: "Por qué se anula (mínimo 5 caracteres)",
+      inputAttributes: { maxlength: "250" },
+      inputValidator: (valor) =>
+        (valor || "").trim().length < 5 ? "Escribí el motivo (mínimo 5 caracteres)" : null,
       showCancelButton: true,
       confirmButtonColor: "#3085d6",
       cancelButtonColor: "#d33",
@@ -151,7 +157,7 @@ export default function PagosPage() {
     }).then(async (result) => {
       if (result.isConfirmed) {
         try {
-          await deletePago(id);
+          await deletePago(id, String(result.value).trim());
           Swal.fire({
             icon: "success",
             title: "Pago anulado exitosamente",
