@@ -166,6 +166,18 @@ describe("armarControlCaja", () => {
     );
   });
 
+  test("turno creado para un día sin caja: se describe como tal", () => {
+    const r = armarControlCaja({
+      ...base,
+      correcciones: [
+        { id: 9, fecha: "2026-12-07 09:00", usuarioId: "ana", duenoTurno: "ana", CorreccionCajaEntidad: "TURNO", CorreccionCajaEntidadId: 70, CorreccionCajaAccion: "CREAR", CorreccionCajaMotivo: "No se abrió la caja", CorreccionCajaAntes: null, CorreccionCajaDespues: { CajaId: 3 } },
+      ],
+    });
+    const d = r.detalle.find((x) => x.tipo.includes("día sin caja"));
+    assert.ok(d, JSON.stringify(r.detalle.map((x) => x.tipo)));
+    assert.equal(d.tipo, "Turno cargado de un día sin caja");
+  });
+
   test("detalle de anulaciones y correcciones, por fecha", () => {
     const r = armarControlCaja(base);
     assert.deepEqual(

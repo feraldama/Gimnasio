@@ -111,6 +111,10 @@ function descripcionCorreccion(c) {
       return `Edición de ${ent}`;
     case "ELIMINAR":
       return `Eliminación de ${ent}`;
+    case "CREAR":
+      return c.CorreccionCajaEntidad === "TURNO"
+        ? "Turno cargado de un día sin caja"
+        : `Creación de ${ent}`;
     default:
       return `${c.CorreccionCajaAccion} ${ent}`;
   }

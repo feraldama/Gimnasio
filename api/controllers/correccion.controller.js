@@ -12,6 +12,7 @@ const Correccion = require("../models/correccionCaja.model");
 const { validarMotivo, validarEgresoFaltante, MEDIOS } = require("../utils/correccionCaja");
 const { contexto, tienePermiso } = require("../utils/contextoCorreccion");
 const { turnoDeApertura, registrosDelTurno } = require("../utils/turnoCaja");
+const { validarTurnoPasado } = require("../utils/turnoPasado");
 const {
   diferenciaAlCerrar,
   diferenciaActual,
@@ -536,5 +537,44 @@ exports.corregirDeclarado = async (req, res) => {
     res.json({ message: "Monto declarado corregido", data: r });
   } catch (error) {
     responderError(res, error, "Error corrigiendo el monto declarado:");
+  }
+};
+
+// POST /correcciones/turno-pasado
+// { CajaId, fecha, horaApertura, horaCierre, montoApertura, montoCierre, motivo }
+// Crea un turno ya cerrado para un día en que no se abrió la caja; después se
+// le cargan ventas y egresos con "Cargar venta/egreso que faltó". Sólo el
+// supervisor, dentro del plazo de corrección. El turno queda a nombre de
+// quien lo carga. Ver models/correccionCaja.model.js, crearTurnoPasadoTx.
+exports.crearTurnoPasado = async (req, res) => {
+  const v = validarMotivo(req.body?.motivo);
+  if (v.error) return res.status(400).json({ message: v.error });
+  try {
+    const r = await enTransaccion(async (conn) => {
+      const ctx = await contexto(conn, req.user);
+      if (!ctx.esSupervisor) {
+        const e = new Error("Sólo un supervisor puede cargar un día en que no se abrió la caja");
+        e.status = 403;
+        throw e;
+      }
+      const vt = validarTurnoPasado(req.body, {
+        hoyISO: ctx.hoyISO,
+        ahora: new Date(),
+        plazoDias: ctx.plazoDias,
+      });
+      if (vt.error) {
+        const e = new Error(vt.error);
+        e.status = 400;
+        throw e;
+      }
+      return Correccion.crearTurnoPasadoTx(conn, {
+        usuarioId: req.user.id,
+        turno: vt.turno,
+        motivo: v.motivo,
+      });
+    });
+    res.status(201).json({ message: "Turno creado", data: r });
+  } catch (error) {
+    responderError(res, error, "Error creando turno de un día anterior:");
   }
 };

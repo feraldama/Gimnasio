@@ -128,6 +128,13 @@ function esperadoDelTurno(registros, aperturaMonto) {
  */
 function diferenciaAlCerrar({ cierre, apertura, registros, correcciones, turno }) {
   if (cierre?.DiferenciaCierre != null) return Number(cierre.DiferenciaCierre);
+  // Turno creado por corrección para un día sin caja (TURNO/CREAR): no hubo
+  // un cierre real esa noche, así que "al cerrar" es la de hoy.
+  if ((correcciones || []).some(
+    (c) => c.CorreccionCajaEntidad === "TURNO" && c.CorreccionCajaAccion === "CREAR"
+  )) {
+    return diferenciaActual({ apertura, cierre, registros });
+  }
   // Si después se corrigió el monto de la apertura o del cierre desde
   // Registro Diario Caja, vale el que tenía antes de la primera corrección.
   const montoOriginal = (fila) => {

@@ -28,5 +28,7 @@ router.post("/venta/:id/anular", CORREGIR, ctrl.anularVenta);
 router.post("/turno/:aperturaId/venta", CORREGIR, ctrl.cargarVenta);
 router.post("/turno/:aperturaId/egreso", CORREGIR, ctrl.cargarEgreso);
 router.post("/turno/:aperturaId/declarado", CORREGIR, ctrl.corregirDeclarado);
+// Turno de un día en que no se abrió la caja (el controlador exige supervisor).
+router.post("/turno-pasado", CORREGIR, ctrl.crearTurnoPasado);
 
 module.exports = router;

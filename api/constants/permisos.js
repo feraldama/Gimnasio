@@ -76,7 +76,9 @@ const LECTORES_REPORTE_SUSCRIPCIONES = [
 const LECTORES_COMBO = ["COMBOS", "NUEVAVENTA", "VENTAS"];
 
 // Cajas: las lista casi todo flujo que mueve dinero.
+// CORRECCIONCAJA: el supervisor elige la caja al cargar un día sin caja.
 const LECTORES_CAJA = [
+  "CORRECCIONCAJA",
   "CAJAS",
   "APERTURACAJA",
   "REGISTRODIARIOCAJA",

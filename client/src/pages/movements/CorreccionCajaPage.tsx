@@ -8,6 +8,7 @@ import {
   XMarkIcon,
   MagnifyingGlassIcon,
   PencilSquareIcon,
+  CalendarDaysIcon,
 } from "@heroicons/react/24/outline";
 import {
   Badge,
@@ -28,6 +29,7 @@ import {
   cambiarMedioMovimiento,
   cargarEgresoFaltante,
   corregirMontoDeclarado,
+  crearTurnoPasado,
   cargarVentaFaltante,
   getTurnoParaCorreccion,
   getTurnosParaCorreccion,
@@ -39,6 +41,7 @@ import {
   type VentaTurno,
 } from "../../services/correcciones.service";
 import { getProductosAll } from "../../services/productos.service";
+import { getCajas } from "../../services/cajas.service";
 import {
   buildResumenesCierre,
   calcularTotalesCiclo,
@@ -207,6 +210,28 @@ export default function CorreccionCajaPage() {
 
   const turnos = useMemo(() => (turnosData ? armarTurnos(turnosData) : []), [turnosData]);
 
+  // Turno de un día sin caja: al crearlo se muestra ese día con el turno nuevo
+  // abierto, listo para cargarle ventas y egresos.
+  const [creandoTurno, setCreandoTurno] = useState(false);
+  const seleccionPendiente = useRef<number | null>(null);
+  useEffect(() => {
+    if (seleccionPendiente.current && turnos.some((t) => t.aperturaId === seleccionPendiente.current)) {
+      setAperturaSel(seleccionPendiente.current);
+      seleccionPendiente.current = null;
+    }
+  }, [turnos]);
+  const despuesDeCrearTurno = async (dia: string, aperturaId: number) => {
+    setCreandoTurno(false);
+    seleccionPendiente.current = aperturaId;
+    if (dia === fecha) await cargarTurnos();
+    else setFecha(dia);
+    Swal.fire({
+      icon: "success",
+      title: "Turno creado",
+      text: "Ahora cargá las ventas y egresos de ese día con los botones del turno.",
+    });
+  };
+
   if (!puedeLeer) return <PermissionDenied resource="la corrección de caja" />;
 
   return (
@@ -223,6 +248,12 @@ export default function CorreccionCajaPage() {
                 : " Podés corregir los movimientos de tu turno abierto; los turnos cerrados los corrige un supervisor.")}
           </p>
         </div>
+        <div className="flex flex-wrap items-end gap-3">
+        {turnosData?.esSupervisor && (
+          <Button variant="secondary" leftIcon={CalendarDaysIcon} onClick={() => setCreandoTurno(true)}>
+            Cargar un día sin caja
+          </Button>
+        )}
         <label className="text-xs font-semibold uppercase tracking-wider text-text-muted">
           Fecha del cierre
           <input
@@ -233,7 +264,17 @@ export default function CorreccionCajaPage() {
             className="mt-1 block rounded-md border border-border bg-surface px-3 py-2 text-sm text-text focus:border-brand-700 focus:outline-none focus:ring-1 focus:ring-brand-700"
           />
         </label>
+        </div>
       </div>
+
+      {creandoTurno && turnosData && (
+        <ModalTurnoPasado
+          fechaInicial={fecha}
+          plazoDias={turnosData.plazoDias}
+          onClose={() => setCreandoTurno(false)}
+          onHecho={despuesDeCrearTurno}
+        />
+      )}
 
       <Card padding="none">
         <div className="p-5">
@@ -588,6 +629,7 @@ function textoCorreccion(c: CorreccionRegistrada) {
         : "";
     return `editó "${det}"${monto} desde Registro Diario Caja`;
   }
+  if (c.CorreccionCajaEntidad === "TURNO") return "creó este turno para un día en que no se abrió la caja";
   const que = c.CorreccionCajaEntidad === "PAGO" ? `el cobro #${id}` : `la venta N° ${id}`;
   if (accion === "METODO") return `cambió el medio de ${que}`;
   if (accion === "ANULAR") return `anuló ${que}`;
@@ -1286,6 +1328,146 @@ function ModalDeclarado({
         </Button>
         <Button onClick={guardar} disabled={enviando || !valido}>
           {enviando ? "Guardando…" : "Corregir"}
+        </Button>
+      </div>
+    </Modal>
+  );
+}
+
+function ModalTurnoPasado({
+  fechaInicial,
+  plazoDias,
+  onClose,
+  onHecho,
+}: {
+  fechaInicial: string;
+  plazoDias: number;
+  onClose: () => void;
+  onHecho: (dia: string, aperturaId: number) => void;
+}) {
+  const hoy = todayLocalISO();
+  const [cajas, setCajas] = useState<{ CajaId: number; CajaDescripcion: string }[]>([]);
+  const [cajaId, setCajaId] = useState(0);
+  const [dia, setDia] = useState(fechaInicial < hoy ? fechaInicial : addDaysLocal(hoy, -1));
+  const [horaApertura, setHoraApertura] = useState("08:00");
+  const [horaCierre, setHoraCierre] = useState("22:00");
+  const [montoApertura, setMontoApertura] = useState("0");
+  const [montoCierre, setMontoCierre] = useState("");
+  const [motivo, setMotivo] = useState("");
+  const [enviando, setEnviando] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    getCajas(1, 200)
+      .then((r) => {
+        const lista = (r?.data || []) as { CajaId: number; CajaDescripcion: string }[];
+        setCajas(lista);
+        if (lista.length) setCajaId(Number(lista[0].CajaId));
+      })
+      .catch(() => setError("No se pudieron cargar las cajas"));
+  }, []);
+
+  const entero = (v: string) => (v === "" ? NaN : Number(v));
+  const valido =
+    cajaId > 0 &&
+    !!dia &&
+    horaCierre > horaApertura &&
+    Number.isInteger(entero(montoApertura)) &&
+    entero(montoApertura) >= 0 &&
+    Number.isInteger(entero(montoCierre)) &&
+    entero(montoCierre) >= 0 &&
+    motivo.trim().length >= 5;
+
+  const guardar = async () => {
+    setEnviando(true);
+    setError(null);
+    try {
+      const r = await crearTurnoPasado({
+        CajaId: cajaId,
+        fecha: dia,
+        horaApertura,
+        horaCierre,
+        montoApertura: entero(montoApertura),
+        montoCierre: entero(montoCierre),
+        motivo,
+      });
+      onHecho(dia, r.aperturaId);
+    } catch (e) {
+      setError((e as { message?: string }).message || "No se pudo crear el turno");
+    } finally {
+      setEnviando(false);
+    }
+  };
+
+  const claseCampo =
+    "mt-1 block w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-text focus:border-brand-700 focus:outline-none focus:ring-1 focus:ring-brand-700";
+
+  return (
+    <Modal titulo="Cargar un día sin caja" onClose={onClose} bloqueado={enviando}>
+      <p className="text-sm text-text-muted">
+        Para un día en que se trabajó sin abrir la caja. Se crea el turno de ese día, ya cerrado y a tu nombre;
+        después le cargás las ventas y egresos con &quot;Cargar venta que faltó&quot; y &quot;Cargar egreso que
+        faltó&quot;. No mueve la caja de hoy. Hasta {plazoDias} días atrás.
+      </p>
+      <label className="block text-sm font-medium text-text">
+        Caja <span className="text-danger-700">*</span>
+        <select value={cajaId} onChange={(e) => setCajaId(Number(e.target.value))} className={claseCampo}>
+          {cajas.map((c) => (
+            <option key={c.CajaId} value={c.CajaId}>
+              {c.CajaDescripcion}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="block text-sm font-medium text-text">
+        Día <span className="text-danger-700">*</span>
+        <input
+          type="date"
+          value={dia}
+          min={addDaysLocal(hoy, -plazoDias)}
+          max={hoy}
+          onChange={(e) => setDia(e.target.value)}
+          className={claseCampo}
+        />
+      </label>
+      <div className="grid grid-cols-2 gap-3">
+        <label className="block text-sm font-medium text-text">
+          Hora de apertura
+          <input type="time" value={horaApertura} onChange={(e) => setHoraApertura(e.target.value)} className={claseCampo} />
+        </label>
+        <label className="block text-sm font-medium text-text">
+          Hora de cierre
+          <input type="time" value={horaCierre} onChange={(e) => setHoraCierre(e.target.value)} className={claseCampo} />
+        </label>
+        <label className="block text-sm font-medium text-text">
+          Monto de apertura Gs.
+          <input
+            type="number"
+            min={0}
+            value={montoApertura}
+            onChange={(e) => setMontoApertura(e.target.value)}
+            className={`${claseCampo} text-right font-num`}
+          />
+        </label>
+        <label className="block text-sm font-medium text-text">
+          Efectivo al cierre Gs. <span className="text-danger-700">*</span>
+          <input
+            type="number"
+            min={0}
+            value={montoCierre}
+            onChange={(e) => setMontoCierre(e.target.value)}
+            className={`${claseCampo} text-right font-num`}
+          />
+        </label>
+      </div>
+      <CampoMotivo value={motivo} onChange={setMotivo} />
+      {error && <p className="text-sm text-danger-700">{error}</p>}
+      <div className="flex justify-end gap-2">
+        <Button variant="ghost" onClick={onClose} disabled={enviando}>
+          Cancelar
+        </Button>
+        <Button onClick={guardar} disabled={enviando || !valido}>
+          {enviando ? "Creando…" : "Crear turno"}
         </Button>
       </div>
     </Modal>

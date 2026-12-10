@@ -26,6 +26,11 @@ const {
 const { normalizeRegistroFecha } = require("../utils/registroFecha");
 const { turnoDeMovimiento, turnoDeApertura } = require("../utils/turnoCaja");
 const { confirmarVentaTx, restituirStockVentaTx } = require("./ventaTx");
+const {
+  TIPO_GASTO_APERTURA,
+  TIPO_GASTO_CIERRE,
+  TIPO_GASTO_GRUPO_CAJA,
+} = require("../utils/cajaApertura");
 
 function errorNegocio(status, message, code) {
   const e = new Error(message);
@@ -566,6 +571,99 @@ async function editarRegistroTx(conn, { registroId, body, motivo, usuarioId, aut
   return { registro: rows[0], correccionId };
 }
 
+/**
+ * Crea un turno ya cerrado para un día en que no se abrió la caja
+ * (utils/turnoPasado.js valida el body). Las ventas y egresos se cargan
+ * después con cargarVentaEnTurnoTx / cargarEgresoEnTurnoTx.
+ *
+ * Ojo: el estado de las cajas se deduce comparando ids de apertura y cierre
+ * (utils/cajaApertura.js, utils/turnoCaja.js), y este turno nace con ids
+ * nuevos aunque tenga fechas viejas. Si la caja o el usuario tuvieran un
+ * turno abierto, ese turno pasaría a verse cerrado por este cierre. Por eso
+ * se rechaza en esos casos (409), igual que si se superpone en horario con
+ * otro turno de la misma caja. No toca el cajón: es plata ya rendida.
+ *
+ * @returns {{aperturaId:number, cierreId:number}}
+ */
+async function crearTurnoPasadoTx(conn, { usuarioId, turno, motivo }) {
+  await bloquearCajas(conn, [turno.cajaId]);
+  const [cajas] = await conn.query("SELECT CajaDescripcion FROM caja WHERE CajaId = ?", [turno.cajaId]);
+  if (!cajas.length) throw errorNegocio(404, "Caja no encontrada");
+  const descripcion = cajas[0].CajaDescripcion || cajas[0].cajadescripcion || "";
+
+  // Aperturas sin cierre posterior (de la misma caja y usuario) = turnos abiertos.
+  const abiertos = async (campo, valor) => {
+    const [rows] = await conn.query(
+      `SELECT a.RegistroDiarioCajaId FROM registrodiariocaja a
+       WHERE a.${campo} = ? AND a.TipoGastoId = ? AND a.TipoGastoGrupoId = ?
+         AND NOT EXISTS (
+           SELECT 1 FROM registrodiariocaja c
+           WHERE c.CajaId = a.CajaId AND c.UsuarioId = a.UsuarioId
+             AND c.TipoGastoId = ? AND c.TipoGastoGrupoId = ?
+             AND c.RegistroDiarioCajaId > a.RegistroDiarioCajaId)
+       LIMIT 1`,
+      [valor, TIPO_GASTO_APERTURA, TIPO_GASTO_GRUPO_CAJA, TIPO_GASTO_CIERRE, TIPO_GASTO_GRUPO_CAJA]
+    );
+    return rows.length > 0;
+  };
+  if (await abiertos("CajaId", turno.cajaId)) {
+    throw errorNegocio(409, `La caja ${descripcion} tiene un turno abierto. Cerralo antes de cargar un día anterior.`);
+  }
+  if (await abiertos("UsuarioId", usuarioId)) {
+    throw errorNegocio(409, "Tenés un turno abierto en otra caja. Cerralo antes de cargar un día anterior.");
+  }
+
+  // Superposición con otro turno de la misma caja (se mira desde dos días
+  // antes para no recorrer toda la historia).
+  const desde = new Date(turno.aperturaFecha.getTime() - 2 * 86400000);
+  const [previos] = await conn.query(
+    `SELECT a.RegistroDiarioCajaFecha AS ap,
+            (SELECT c.RegistroDiarioCajaFecha FROM registrodiariocaja c
+             WHERE c.CajaId = a.CajaId AND c.UsuarioId = a.UsuarioId
+               AND c.TipoGastoId = ? AND c.TipoGastoGrupoId = ?
+               AND c.RegistroDiarioCajaId > a.RegistroDiarioCajaId
+             ORDER BY c.RegistroDiarioCajaId LIMIT 1) AS ci
+     FROM registrodiariocaja a
+     WHERE a.CajaId = ? AND a.TipoGastoId = ? AND a.TipoGastoGrupoId = ?
+       AND a.RegistroDiarioCajaFecha >= ? AND a.RegistroDiarioCajaFecha < ?`,
+    [TIPO_GASTO_CIERRE, TIPO_GASTO_GRUPO_CAJA, turno.cajaId, TIPO_GASTO_APERTURA,
+     TIPO_GASTO_GRUPO_CAJA, desde, turno.cierreFecha]
+  );
+  const seSuperpone = previos.some((p) => p.ci && new Date(p.ci) > turno.aperturaFecha);
+  if (seSuperpone) {
+    throw errorNegocio(409, "Ese horario se superpone con otro turno de la misma caja.");
+  }
+
+  const insertar = async (tipo, fecha, monto, texto) => {
+    const [ins] = await conn.query(
+      `INSERT INTO registrodiariocaja (
+         CajaId, RegistroDiarioCajaFecha, TipoGastoId, TipoGastoGrupoId,
+         RegistroDiarioCajaDetalle, RegistroDiarioCajaMonto, UsuarioId
+       ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [turno.cajaId, fecha, tipo, TIPO_GASTO_GRUPO_CAJA, `${texto} ${descripcion}`.trim(), monto, usuarioId]
+    );
+    return ins.insertId;
+  };
+  const aperturaId = await insertar(TIPO_GASTO_APERTURA, turno.aperturaFecha, turno.montoApertura, "APERTURA");
+  const cierreId = await insertar(TIPO_GASTO_CIERRE, turno.cierreFecha, turno.montoCierre, "CIERRE");
+
+  await registrarCorreccion(conn, {
+    usuarioId,
+    entidad: "TURNO",
+    entidadId: aperturaId,
+    accion: "CREAR",
+    turno: { aperturaId, cierreId },
+    motivo,
+    antes: null,
+    despues: {
+      CajaId: turno.cajaId,
+      apertura: { fecha: turno.aperturaFecha, monto: turno.montoApertura },
+      cierre: { fecha: turno.cierreFecha, monto: turno.montoCierre },
+    },
+  });
+  return { aperturaId, cierreId };
+}
+
 /** Borra un movimiento (Registro Diario Caja). */
 async function eliminarRegistroTx(conn, { registroId, motivo, usuarioId, autorizar }) {
   const { reg, turno, turnoCerrado } = await prepararCambioRegistro(conn, {
@@ -594,6 +692,7 @@ async function eliminarRegistroTx(conn, { registroId, motivo, usuarioId, autoriz
 module.exports = {
   editarRegistroTx,
   eliminarRegistroTx,
+  crearTurnoPasadoTx,
   bloquearCajas,
   cambiarMedioTx,
   anularVentaTx,

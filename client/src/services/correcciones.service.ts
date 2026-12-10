@@ -57,7 +57,7 @@ export interface CorreccionRegistrada {
   UsuarioId: string;
   UsuarioNombre: string | null;
   /** REGISTRO = movimiento editado/borrado desde Registro Diario Caja. */
-  CorreccionCajaEntidad: "VENTA" | "PAGO" | "REGISTRO";
+  CorreccionCajaEntidad: "VENTA" | "PAGO" | "REGISTRO" | "TURNO";
   CorreccionCajaEntidadId: number;
   CorreccionCajaAccion: "METODO" | "ANULAR" | "CARGAR" | "EDITAR" | "ELIMINAR";
   CorreccionCajaMotivo: string;
@@ -203,6 +203,30 @@ export const cargarVentaFaltante = async (
   } catch (e) {
     lanzar(e, "No se pudo cargar la venta");
   }
+};
+
+// Crea un turno ya cerrado para un día en que no se abrió la caja (sólo
+// supervisor). Después se le cargan ventas y egresos como a cualquier turno.
+export interface TurnoPasadoInput {
+  CajaId: number;
+  fecha: string; // AAAA-MM-DD
+  horaApertura: string; // HH:MM
+  horaCierre: string; // HH:MM
+  montoApertura: number;
+  montoCierre: number;
+  motivo: string;
+}
+
+export const crearTurnoPasado = async (
+  data: TurnoPasadoInput
+): Promise<{ aperturaId: number; cierreId: number }> => {
+  try {
+    const r = await api.post("/correcciones/turno-pasado", data);
+    return r.data.data;
+  } catch (e) {
+    lanzar(e, "No se pudo crear el turno");
+  }
+  throw new Error("No se pudo crear el turno");
 };
 
 // Corrige el monto que el cajero declaró al cerrar un turno ya cerrado.
