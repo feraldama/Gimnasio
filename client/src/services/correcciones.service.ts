@@ -206,6 +206,16 @@ export const anularCobroCorreccion = async (
   }
 };
 
+/** Borra un egreso, ingreso manual o "Anul. pago" de un turno cerrado. */
+export const eliminarMovimientoCorreccion = async (registroId: number, motivo: string) => {
+  try {
+    const r = await api.post(`/correcciones/movimiento/${registroId}/eliminar`, { motivo });
+    return r.data;
+  } catch (e) {
+    lanzar(e, "No se pudo eliminar el movimiento");
+  }
+};
+
 export const cargarVentaFaltante = async (
   aperturaId: number,
   data: VentaFaltanteInput

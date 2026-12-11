@@ -418,6 +418,31 @@ exports.anularCobro = async (req, res) => {
 };
 
 /**
+ * Borra un movimiento suelto (egreso, ingreso manual o "Anul. pago" viejo) de
+ * un turno cerrado. Los cobros, ventas, aperturas y cierres se rechazan en
+ * validarCambioRegistro: tienen su propia corrección.
+ */
+exports.eliminarMovimiento = async (req, res) => {
+  const v = validarMotivo(req.body?.motivo);
+  if (v.error) return res.status(400).json({ message: v.error });
+  try {
+    const r = await enTransaccion(async (conn) => {
+      const ctx = await contexto(conn, req.user);
+      return Correccion.eliminarRegistroTx(conn, {
+        registroId: Number(req.params.id),
+        motivo: v.motivo,
+        usuarioId: req.user.id,
+        autorizar: ctx.autorizar,
+        soloTurnoCerrado: true,
+      });
+    });
+    res.json({ message: "Movimiento eliminado", data: { correccionId: r.correccionId } });
+  } catch (error) {
+    responderError(res, error, "Error eliminando movimiento:");
+  }
+};
+
+/**
  * Valida el cuerpo de "cargar venta faltante". Exportado para tests.
  * Exige que lo cobrado sume exactamente el total de los productos: es una
  * carga hecha a posteriori por un supervisor y no hay POS que lo controle.

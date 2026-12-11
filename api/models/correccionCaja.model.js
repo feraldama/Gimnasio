@@ -714,14 +714,27 @@ async function crearTurnoPasadoTx(conn, { usuarioId, turno, motivo }) {
   return { aperturaId, cierreId };
 }
 
-/** Borra un movimiento (Registro Diario Caja). */
-async function eliminarRegistroTx(conn, { registroId, motivo, usuarioId, autorizar }) {
+/**
+ * Borra un movimiento (Registro Diario Caja, o Corrección de caja con
+ * `soloTurnoCerrado`: ahí el cajón ya se rindió y borrar no lo mueve, igual
+ * que "Cargar egreso que faltó").
+ */
+async function eliminarRegistroTx(
+  conn,
+  { registroId, motivo, usuarioId, autorizar, soloTurnoCerrado = false }
+) {
   const { reg, turno, turnoCerrado } = await prepararCambioRegistro(conn, {
     registroId,
     accion: "ELIMINAR",
     motivo,
     autorizar,
   });
+  if (soloTurnoCerrado && !turnoCerrado) {
+    throw errorNegocio(
+      409,
+      "El turno sigue abierto: borrá el movimiento desde Registro Diario Caja como siempre"
+    );
+  }
   await conn.query("DELETE FROM registrodiariocaja WHERE RegistroDiarioCajaId = ?", [registroId]);
   let correccionId = null;
   if (turnoCerrado) {

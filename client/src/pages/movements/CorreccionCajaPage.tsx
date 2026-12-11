@@ -32,6 +32,7 @@ import {
   corregirMontoDeclarado,
   crearTurnoPasado,
   cargarVentaFaltante,
+  eliminarMovimientoCorreccion,
   getTurnoParaCorreccion,
   getTurnosParaCorreccion,
   type CorreccionRegistrada,
@@ -385,6 +386,39 @@ function DetalleTurno({ aperturaId, onCambio }: { aperturaId: number; onCambio: 
     Swal.fire({ icon: "success", title: mensaje, timer: 1800, showConfirmButton: false });
   };
 
+  const eliminarMovimiento = async (r: RegistroTurno) => {
+    const egreso = r.TipoGastoId === 1;
+    const res = await Swal.fire({
+      title: "¿Eliminar este movimiento?",
+      text: `"${r.RegistroDiarioCajaDetalle}" (${egreso ? "egreso" : "ingreso"} de Gs. ${formatMiles(
+        r.RegistroDiarioCajaMonto
+      )}) deja de contar en el turno y en los reportes. Queda en el historial con el motivo.`,
+      icon: "warning",
+      input: "textarea",
+      inputLabel: "Motivo",
+      inputPlaceholder: "Por qué se elimina (mínimo 5 caracteres)",
+      inputAttributes: { maxlength: "250" },
+      inputValidator: (valor) =>
+        (valor || "").trim().length < 5 ? "Escribí el motivo (mínimo 5 caracteres)" : null,
+      showCancelButton: true,
+      confirmButtonColor: "#d33",
+      confirmButtonText: "Sí, eliminar",
+      cancelButtonText: "Cancelar",
+      focusCancel: true,
+    });
+    if (!res.isConfirmed) return;
+    try {
+      await eliminarMovimientoCorreccion(r.RegistroDiarioCajaId, String(res.value).trim());
+      await despuesDeCorregir("Movimiento eliminado");
+    } catch (e) {
+      Swal.fire({
+        icon: "error",
+        title: "No se pudo eliminar",
+        text: (e as { message?: string }).message || "No se pudo eliminar el movimiento",
+      });
+    }
+  };
+
   if (loading && !data) return <LoadingState message="Cargando turno…" />;
   if (error) return <ErrorState message={error} onRetry={cargar} />;
   if (!data) return null;
@@ -490,6 +524,9 @@ function DetalleTurno({ aperturaId, onCambio }: { aperturaId: number; onCambio: 
                 const egreso = r.TipoGastoId === 1;
                 const medio = !egreso ? medioDeGrupo(r.TipoGastoGrupoId) : null;
                 const venta = r.VentaId != null ? ventas.get(Number(r.VentaId)) : undefined;
+                // Egresos, ingresos manuales y "Anul. pago" viejos: no tienen
+                // cobro ni venta que corregir, sólo se pueden borrar.
+                const suelto = r.PagoId == null && r.VentaId == null;
                 return (
                   <tr key={r.RegistroDiarioCajaId} className="border-b border-border align-top last:border-0">
                     <td className="px-4 py-2 font-num text-text-muted">{hora(r.RegistroDiarioCajaFecha)}</td>
@@ -538,6 +575,18 @@ function DetalleTurno({ aperturaId, onCambio }: { aperturaId: number; onCambio: 
                               Anular
                             </Button>
                           )}
+                        </div>
+                      )}
+                      {data.puedeCorregir && !turno.abierto && suelto && (
+                        <div className="flex justify-end">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            leftIcon={TrashIcon}
+                            onClick={() => eliminarMovimiento(r)}
+                          >
+                            Eliminar
+                          </Button>
                         </div>
                       )}
                     </td>
@@ -635,7 +684,7 @@ function textoCorreccion(c: CorreccionRegistrada) {
       return `cargó el egreso "${cargado}" (Gs. ${formatMiles(Number(despues.RegistroDiarioCajaMonto) || 0)})`;
     }
     if (accion === "ELIMINAR") {
-      return `eliminó "${det}" (Gs. ${formatMiles(montoAntes)}) desde Registro Diario Caja`;
+      return `eliminó "${det}" (Gs. ${formatMiles(montoAntes)})`;
     }
     const montoDespues = Number(despues.RegistroDiarioCajaMonto);
     if (Number(antes.TipoGastoId) === 1 && Number(antes.TipoGastoGrupoId) === 2) {
