@@ -185,6 +185,8 @@ const Asistencia = {
    * Devuelve total de asistencias, días distintos y primera/última fecha.
    * Ordenado DESC por total. Útil para detectar clientes comprometidos
    * y los que están bajando frecuencia.
+   * Los alias van entre comillas: sin ellas Postgres los devuelve en
+   * minúscula y el reporte del front no encuentra `ultimaFecha`.
    */
   ranking: (fechaDesde, fechaHasta, limit = 50) => {
     return new Promise((resolve, reject) => {
@@ -195,15 +197,15 @@ const Asistencia = {
           c.ClienteApellido,
           c.ClienteTelefono,
           COUNT(*) AS cantidad,
-          COUNT(DISTINCT a.AsistenciaFecha) AS diasDistintos,
-          MIN(a.AsistenciaFecha) AS primeraFecha,
-          MAX(a.AsistenciaFecha) AS ultimaFecha
+          COUNT(DISTINCT a.AsistenciaFecha) AS "diasDistintos",
+          MIN(a.AsistenciaFecha) AS "primeraFecha",
+          MAX(a.AsistenciaFecha) AS "ultimaFecha"
         FROM asistencia a
         INNER JOIN clientes c ON c.ClienteId = a.ClienteId
         WHERE DATE(a.AsistenciaFecha) >= DATE(?)
           AND DATE(a.AsistenciaFecha) <= DATE(?)
         GROUP BY c.ClienteId, c.ClienteNombre, c.ClienteApellido, c.ClienteTelefono
-        ORDER BY cantidad DESC, diasDistintos DESC
+        ORDER BY cantidad DESC, "diasDistintos" DESC
         LIMIT ?
       `;
       db.query(sql, [fechaDesde, fechaHasta, Number(limit)], (err, results) => {
