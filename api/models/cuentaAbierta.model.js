@@ -120,6 +120,38 @@ async function listar({ localId, estados = [ESTADOS.ABIERTA] }) {
   return conItems(cuentas, { incluirAnulados: false });
 }
 
+/**
+ * Productos más usados en el local en los últimos `dias`, para anotarlos de un
+ * toque: líneas vendidas en el POS más líneas vigentes de cuentas todavía
+ * abiertas (las cobradas ya cuentan como venta). Mismos productos que ve el
+ * catálogo del POS en ese local (los del local y los generales, LocalId 0).
+ */
+async function frecuentes({ localId, dias = 30, limite = 8 }) {
+  const [rows] = await db.promise().query(
+    `WITH usos AS (
+       SELECT vp.ProductoId AS pid
+         FROM ventaproducto vp JOIN venta v ON v.VentaId = vp.VentaId
+        WHERE v.AlmacenId = ? AND v.VentaFecha >= CURRENT_DATE - ?::int
+       UNION ALL
+       SELECT i.ProductoId
+         FROM cuentaabiertaitem i JOIN cuentaabierta c ON c.CuentaAbiertaId = i.CuentaAbiertaId
+        WHERE c.LocalId = ? AND c.CuentaAbiertaEstado = 'A'
+          AND i.CuentaAbiertaItemAnulado = 'N'
+          AND i.CuentaAbiertaItemFecha >= CURRENT_DATE - ?::int
+     )
+     SELECT p.ProductoId, p.ProductoNombre, p.ProductoPrecioVenta, p.ProductoPrecioUnitario,
+            p.ProductoServicio, COUNT(*)::int AS "Veces"
+       FROM usos u JOIN producto p ON p.ProductoId = u.pid
+      WHERE p.LocalId = ? OR p.LocalId = 0
+      GROUP BY p.ProductoId, p.ProductoNombre, p.ProductoPrecioVenta, p.ProductoPrecioUnitario,
+               p.ProductoServicio
+      ORDER BY "Veces" DESC, p.ProductoNombre
+      LIMIT ?`,
+    [localId, dias, localId, dias, localId, limite]
+  );
+  return rows;
+}
+
 /** Una cuenta con todas sus líneas, también las quitadas (para revisar). */
 async function obtener(cuentaId, local = null) {
   const [cuentas] = await db.promise().query(
@@ -277,6 +309,7 @@ module.exports = {
   quitarItem,
   anular,
   prepararCobro,
+  frecuentes,
   alcanceDe,
   cerrarConVenta,
   bloquearAbierta,

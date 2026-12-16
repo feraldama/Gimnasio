@@ -30,11 +30,20 @@ import {
   editarCuenta,
   getCuentaAbierta,
   getCuentasAbiertas,
+  getProductosFrecuentes,
   quitarDeCuenta,
+  type ProductoFrecuente,
   type CobroCuentaState,
   type CuentaAbierta,
 } from "../../services/cuentasAbiertas.service";
 import { formatMiles } from "../../utils/utils";
+import {
+  coincide,
+  decidirCuenta,
+  filtrarCuentas,
+  normalizar,
+  separarCantidad,
+} from "../../utils/cuentasAbiertasBusqueda";
 
 /**
  * Cuentas abiertas: el "cuaderno" de torneos en el sistema.
@@ -65,9 +74,6 @@ interface Combo {
   ComboPrecio: number;
 }
 
-const normalizar = (s: string) =>
-  s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
-
 /** Precio por unidad que usa el POS. */
 const precioUnidad = (p: ProductoCatalogo) =>
   Number(p.ProductoPrecioUnitario || p.ProductoPrecioVenta || 0);
@@ -94,9 +100,10 @@ export default function CuentasAbiertasPage() {
   const [cuentas, setCuentas] = useState<CuentaAbierta[]>([]);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [nombreNueva, setNombreNueva] = useState("");
+  // Caja única: busca la cuenta y, si no existe, la abre con ese nombre.
+  const [texto, setTexto] = useState("");
   const [abriendo, setAbriendo] = useState(false);
-  const [filtro, setFiltro] = useState("");
+  const cajaRef = useRef<HTMLInputElement>(null);
   const [anotando, setAnotando] = useState<CuentaAbierta | null>(null);
   const [detalle, setDetalle] = useState<CuentaAbierta | null>(null);
   const [anulando, setAnulando] = useState<CuentaAbierta | null>(null);
@@ -137,14 +144,26 @@ export default function CuentasAbiertasPage() {
     );
   };
 
-  const abrir = async () => {
-    const nombre = nombreNueva.trim();
-    if (!nombre) return;
+  const abrir = async (nombre: string) => {
+    if (!nombre || abriendo) return;
+    const repetidas = cuentas.filter((c) => normalizar(c.CuentaAbiertaNombre.trim()) === normalizar(nombre));
+    if (repetidas.length > 0) {
+      const r = await Swal.fire({
+        icon: "question",
+        title: `Ya hay una cuenta "${repetidas[0].CuentaAbiertaNombre}"`,
+        text: "¿Es otra persona? Para no confundirlas, conviene agregar algo al nombre (ej.: Nino pádel).",
+        showCancelButton: true,
+        confirmButtonText: "Abrir otra igual",
+        cancelButtonText: "Volver",
+        focusCancel: true,
+      });
+      if (!r.isConfirmed) return;
+    }
     setAbriendo(true);
     try {
       const c = await abrirCuenta({ Nombre: nombre });
       actualizar(c);
-      setNombreNueva("");
+      setTexto("");
       setAnotando(c);
     } catch (e) {
       Swal.fire({ icon: "error", title: "No se pudo abrir", text: mensaje(e, "") });
@@ -199,10 +218,22 @@ export default function CuentasAbiertasPage() {
     navigate("/ventas", { state });
   };
 
-  const termino = normalizar(filtro.trim());
-  const visibles = termino
-    ? cuentas.filter((c) => normalizar(`${c.CuentaAbiertaNombre} ${c.cliente_nombre}`).includes(termino))
-    : cuentas;
+  const visibles = filtrarCuentas(texto, cuentas);
+  const decision = decidirCuenta(texto, cuentas);
+  const nombreNuevo = texto.trim().replace(/\s+/g, " ");
+
+  /** Enter en la caja: anotar en la cuenta que coincide, o abrir una nueva. */
+  const enterEnCaja = () => {
+    if (!puedeCrear) return;
+    if (decision.tipo === "existente") setAnotando(decision.cuenta);
+    else if (decision.tipo === "nueva") abrir(decision.nombre);
+  };
+
+  const cerrarAnotar = () => {
+    setAnotando(null);
+    setTexto("");
+    setTimeout(() => cajaRef.current?.focus(), 0);
+  };
   const totalGeneral = cuentas.reduce((a, c) => a + c.total, 0);
 
   if (!puedeLeer) return <PermissionDenied resource="las cuentas abiertas" />;
@@ -219,41 +250,50 @@ export default function CuentasAbiertasPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {puedeCrear && (
-            <form
-              className="flex items-center gap-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                abrir();
-              }}
-            >
-              <TextInput
-                placeholder="Nombre o apodo (ej.: Nino)"
-                value={nombreNueva}
-                maxLength={60}
-                onChange={(e) => setNombreNueva(e.target.value)}
-                aria-label="Nombre de la cuenta nueva"
-              />
-              <Button type="submit" leftIcon={PlusIcon} loading={abriendo} disabled={!nombreNueva.trim()}>
-                Abrir cuenta
-              </Button>
-            </form>
-          )}
           <Button variant="ghost" leftIcon={ArrowPathIcon} onClick={() => cargar()} aria-label="Actualizar">
             Actualizar
           </Button>
         </div>
       </div>
 
-      {cuentas.length > 6 && (
-        <TextInput
-          leftIcon={MagnifyingGlassIcon}
-          placeholder="Buscar cuenta…"
-          value={filtro}
-          onChange={(e) => setFiltro(e.target.value)}
-          aria-label="Buscar cuenta"
-        />
-      )}
+      <div className="space-y-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="min-w-[16rem] flex-1">
+            <TextInput
+              ref={cajaRef}
+              autoFocus
+              leftIcon={MagnifyingGlassIcon}
+              placeholder={puedeCrear ? "Nombre o apodo: busca la cuenta o la abre (ej.: Nino)" : "Buscar cuenta…"}
+              value={texto}
+              maxLength={60}
+              onChange={(e) => setTexto(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  enterEnCaja();
+                } else if (e.key === "Escape") {
+                  setTexto("");
+                }
+              }}
+              aria-label="Buscar o abrir cuenta"
+            />
+          </div>
+          {puedeCrear && nombreNuevo && (
+            <Button leftIcon={PlusIcon} loading={abriendo} onClick={() => abrir(nombreNuevo)}>
+              Abrir cuenta “{nombreNuevo}”
+            </Button>
+          )}
+        </div>
+        {puedeCrear && decision.tipo !== "vacia" && (
+          <p className="text-xs text-text-muted" aria-live="polite">
+            {decision.tipo === "existente"
+              ? `Enter: anotar en la cuenta de ${decision.cuenta.CuentaAbiertaNombre}`
+              : decision.tipo === "nueva"
+                ? `Enter: abrir la cuenta “${decision.nombre}”`
+                : `${decision.cantidad} cuentas coinciden: elegí la tarjeta o seguí escribiendo`}
+          </p>
+        )}
+      </div>
 
       {cargando ? (
         <LoadingState message="Cargando cuentas…" />
@@ -264,7 +304,7 @@ export default function CuentasAbiertasPage() {
           icon={ClipboardDocumentListIcon}
           title={cuentas.length ? "Ninguna cuenta coincide" : "No hay cuentas abiertas"}
           description={
-            cuentas.length ? undefined : "Escribí un nombre arriba y tocá “Abrir cuenta” para empezar a anotar."
+            cuentas.length ? undefined : "Escribí un nombre arriba y apretá Enter para abrir la cuenta y anotar."
           }
         />
       ) : (
@@ -299,7 +339,7 @@ export default function CuentasAbiertasPage() {
           cuenta={cuentas.find((x) => x.CuentaAbiertaId === anotando.CuentaAbiertaId) || anotando}
           localId={Number(user?.LocalId) || null}
           onAnotado={actualizar}
-          onClose={() => setAnotando(null)}
+          onClose={cerrarAnotar}
         />
       )}
       {detalle && <ModalDetalle cuenta={detalle} onClose={() => setDetalle(null)} />}
@@ -503,6 +543,7 @@ function ModalAnotar({
 }) {
   const [catalogo, setCatalogo] = useState<ProductoCatalogo[]>([]);
   const [combos, setCombos] = useState<Combo[]>([]);
+  const [frecuentes, setFrecuentes] = useState<ProductoFrecuente[]>([]);
   const [errorCatalogo, setErrorCatalogo] = useState<string | null>(null);
   const [busqueda, setBusqueda] = useState("");
   const [elegido, setElegido] = useState<ProductoCatalogo | null>(null);
@@ -521,26 +562,33 @@ function ModalAnotar({
     getCombos(1, 200)
       .then((r: { data: Combo[] }) => setCombos(r.data || []))
       .catch(() => setCombos([]));
+    // Sin los botones se sigue anotando por búsqueda: un error no se muestra.
+    getProductosFrecuentes()
+      .then(setFrecuentes)
+      .catch(() => setFrecuentes([]));
   }, [localId]);
 
   useEffect(() => {
     buscarRef.current?.focus();
   }, []);
 
-  const termino = normalizar(busqueda.trim());
+  // "3 agua" / "agua x3": la cantidad viene en la búsqueda. Sólo "3": es la
+  // cantidad para el próximo botón de "Más usados".
+  const nombres = useMemo(() => catalogo.map((p) => p.ProductoNombre), [catalogo]);
+  const { cantidad: cantidadBuscada, termino } = separarCantidad(busqueda, nombres);
   const sugeridos = useMemo(
     () =>
       termino
         ? catalogo
-            .filter((p) => normalizar(`${p.ProductoNombre} ${p.ProductoCodigo || ""}`).includes(termino))
+            .filter((p) => coincide(termino, `${p.ProductoNombre} ${p.ProductoCodigo || ""}`))
             .slice(0, 8)
         : [],
     [catalogo, termino],
   );
 
-  const elegir = (p: ProductoCatalogo) => {
+  const elegir = (p: ProductoCatalogo, cant = 1) => {
     setElegido(p);
-    setCantidad("1");
+    setCantidad(String(cant));
     // Servicio (cancha, lavado): sin precio sugerido si es 0, se tipea.
     const sugerido = precioUnidad(p);
     setPrecio(sugerido ? String(sugerido) : "");
@@ -579,6 +627,19 @@ function ModalAnotar({
     );
   };
 
+  // Un toque: anota al precio del producto (la cantidad, si se escribió sólo
+  // un número antes). Sin precio (cancha) pide el monto.
+  const tocarFrecuente = (f: ProductoFrecuente) => {
+    const n = !termino && cantidadBuscada ? cantidadBuscada : 1;
+    const precioF = precioUnidad(f);
+    setBusqueda("");
+    if (precioF > 0 && Number(f.ProductoServicio) !== 1) {
+      enviar({ ProductoId: f.ProductoId, Cantidad: n, Precio: precioF }, `${n} × ${f.ProductoNombre}`);
+    } else {
+      elegir(f, n);
+    }
+  };
+
   // Un combo se anota como su producto, en la cantidad del combo y al precio
   // del combo repartido por unidad (2 Munich a 15.000 → 2 × 7.500).
   const anotarCombo = (k: Combo) => {
@@ -602,6 +663,29 @@ function ModalAnotar({
         </div>
       )}
 
+      {frecuentes.length > 0 && !elegido && (
+        <div>
+          <p className="mb-1 text-xs font-medium text-text-muted">Más usados</p>
+          <div className="flex flex-wrap gap-2">
+            {frecuentes.map((f) => (
+              <Button
+                key={f.ProductoId}
+                size="sm"
+                variant="outline"
+                disabled={enviando}
+                onClick={() => tocarFrecuente(f)}
+                title={f.ProductoNombre}
+              >
+                <span className="max-w-[11rem] truncate">{f.ProductoNombre}</span>
+                <span className="font-num text-text-muted">
+                  {precioUnidad(f) && Number(f.ProductoServicio) !== 1 ? formatMiles(precioUnidad(f)) : "a mano"}
+                </span>
+              </Button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {!elegido ? (
         <div className="relative">
           <TextInput
@@ -613,19 +697,26 @@ function ModalAnotar({
             onKeyDown={(e) => {
               if (e.key === "Enter" && sugeridos[0]) {
                 e.preventDefault();
-                elegir(sugeridos[0]);
+                elegir(sugeridos[0], cantidadBuscada ?? 1);
               }
             }}
             aria-label="Buscar producto"
           />
           {errorCatalogo && <p className="mt-1 text-sm text-danger-700">{errorCatalogo}</p>}
+          <p className="mt-1 text-xs text-text-muted">
+            {cantidadBuscada
+              ? termino
+                ? `Cantidad: ${cantidadBuscada}`
+                : `Cantidad: ${cantidadBuscada} · tocá un producto de arriba o buscalo`
+              : "“3 agua” anota 3 de una vez"}
+          </p>
           {sugeridos.length > 0 && (
             <ul className="absolute z-10 mt-1 max-h-60 w-full overflow-y-auto rounded-md border border-border bg-surface shadow-lg">
               {sugeridos.map((p) => (
                 <li key={p.ProductoId}>
                   <button
                     type="button"
-                    onClick={() => elegir(p)}
+                    onClick={() => elegir(p, cantidadBuscada ?? 1)}
                     className="flex w-full justify-between px-3 py-2 text-left text-sm hover:bg-surface-sunken"
                   >
                     <span className="text-text">{p.ProductoNombre}</span>

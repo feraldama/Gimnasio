@@ -11,7 +11,7 @@ describe(
   "cuentas abiertas",
   { skip: HABILITADO ? false : "definir RUN_DB_TESTS=1 para correr con base" },
   () => {
-    let db, ctrl, ventaCtrl;
+    let db, ctrl, ventaCtrl, Cuenta;
     // Cajero del local 1 (no admin) y admin sin local.
     const cajero = { id: "test-ctaab-cajero", isAdmin: "N", local: 1 };
     const admin = { id: "test-ctaab-admin", isAdmin: "S", local: 0 };
@@ -47,6 +47,7 @@ describe(
       db = require("../../config/db");
       ctrl = require("../../controllers/cuentaAbierta.controller");
       ventaCtrl = require("../../controllers/venta.controller");
+      Cuenta = require("../../models/cuentaAbierta.model");
       await limpiar();
       for (const u of [cajero, admin, cajero2]) {
         await q(
@@ -439,6 +440,55 @@ describe(
       const r2 = await confirmar(id, { usuario: admin, local: 1 });
       assert.equal(r2.status, 201, r2.body.message);
       assert.equal((await estadoDe(id)).CuentaAbiertaEstado, "C");
+    });
+
+    test("S11: productos frecuentes del local (ventas y cuentas de 30 días, sin lo quitado)", async () => {
+      const frec = (
+        await q(
+          `INSERT INTO producto (ProductoNombre, ProductoPrecioVenta, ProductoPrecioUnitario,
+              ProductoServicio, ProductoCantidadCaja)
+           VALUES ('TEST-CTAAB FREC', 9000, 9000, 0, 1)`
+        )
+      ).insertId;
+      const cuentaEn = async (local, nombre) =>
+        (
+          await q(
+            `INSERT INTO cuentaabierta (CuentaAbiertaNombre, LocalId, UsuarioId) VALUES (?, ?, ?)`,
+            [nombre, local, cajero.id]
+          )
+        ).insertId;
+      const lineas = (cuentaId, n, { anulado = "N", diasAtras = 0 } = {}) =>
+        q(
+          `INSERT INTO cuentaabiertaitem (CuentaAbiertaId, ProductoId, CuentaAbiertaItemCantidad,
+              CuentaAbiertaItemPrecio, UsuarioId, CuentaAbiertaItemAnulado, CuentaAbiertaItemFecha)
+           SELECT ?, ?, 1, 9000, ?, ?, NOW() - (? || ' days')::interval FROM generate_series(1, ?)`,
+          [cuentaId, frec, cajero.id, anulado, String(diasAtras), n]
+        );
+      // Local 2: 100 líneas, lo más usado de ese local.
+      await lineas(await cuentaEn(2, "TEST-CTAAB Frec2"), 100);
+      // Local 1: 3 vigentes; 2 quitadas y 1 de hace 40 días no cuentan.
+      const c1 = await cuentaEn(1, "TEST-CTAAB Frec1");
+      await lineas(c1, 3);
+      await lineas(c1, 2, { anulado: "S" });
+      await lineas(c1, 1, { diasAtras: 40 });
+
+      const r2 = await llamar(ctrl.frecuentes, req(cajero2));
+      assert.equal(r2.status, 200);
+      assert.ok(r2.body.data.length <= 8);
+      assert.equal(r2.body.data[0].ProductoId, frec);
+      assert.equal(r2.body.data[0].ProductoNombre, "TEST-CTAAB FREC");
+      assert.equal(Number(r2.body.data[0].ProductoPrecioUnitario), 9000);
+      assert.equal(Number(r2.body.data[0].Veces), 100);
+
+      const todos = await Cuenta.frecuentes({ localId: 1, limite: 1000 });
+      assert.equal(Number(todos.find((p) => p.ProductoId === frec).Veces), 3);
+      const veces = todos.map((p) => Number(p.Veces));
+      assert.deepEqual(veces, [...veces].sort((a, b) => b - a));
+
+      // El cajero del local 1 no ve el ranking del local 2 aunque lo pida.
+      const r1 = await llamar(ctrl.frecuentes, req(cajero, { query: { localId: 2 } }));
+      assert.equal(r1.status, 200);
+      assert.ok(!r1.body.data.some((p) => p.ProductoId === frec && Number(p.Veces) === 100));
     });
 
     test("cuenta inexistente: 404", async () => {

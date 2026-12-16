@@ -54,6 +54,25 @@ export const getCuentasAbiertas = async (estado?: EstadoCuenta[]): Promise<Cuent
   }
 };
 
+/** Producto de los botones "Más usados" de Anotar. */
+export interface ProductoFrecuente {
+  ProductoId: number;
+  ProductoNombre: string;
+  ProductoPrecioVenta: number | null;
+  ProductoPrecioUnitario: number | null;
+  ProductoServicio: number | null;
+  /** Líneas vendidas o anotadas en el local en los últimos 30 días. */
+  Veces: number;
+}
+
+export const getProductosFrecuentes = async (): Promise<ProductoFrecuente[]> => {
+  try {
+    return (await api.get("/cuentas-abiertas/frecuentes")).data.data;
+  } catch (error) {
+    throw falla(error, "No se pudieron cargar los productos más usados");
+  }
+};
+
 export const getCuentaAbierta = async (id: number): Promise<CuentaAbierta> => {
   try {
     return (await api.get(`/cuentas-abiertas/${id}`)).data.data;

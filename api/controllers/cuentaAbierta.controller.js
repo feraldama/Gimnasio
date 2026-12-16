@@ -66,6 +66,16 @@ exports.listar = async (req, res) => {
   }
 };
 
+/** Productos más usados del local, para los botones de "Anotar". */
+exports.frecuentes = async (req, res) => {
+  try {
+    const localId = await localDe(req, req.query.localId);
+    res.json({ success: true, data: await Cuenta.frecuentes({ localId }) });
+  } catch (e) {
+    responderError(res, e);
+  }
+};
+
 exports.obtener = async (req, res) => {
   try {
     const id = idPositivo(req.params.id);
