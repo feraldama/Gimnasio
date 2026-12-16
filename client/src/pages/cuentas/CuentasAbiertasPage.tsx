@@ -6,6 +6,7 @@ import {
   BanknotesIcon,
   ClipboardDocumentListIcon,
   MagnifyingGlassIcon,
+  PencilSquareIcon,
   PlusIcon,
   UserIcon,
   XMarkIcon,
@@ -87,6 +88,9 @@ const hora = (f: string | null) => {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };
+
+/** Link de texto con zona táctil de 32px (los de 12px eran difíciles de tocar). */
+const LINK_TACTIL = "-mr-1 inline-flex min-h-8 items-center rounded px-1 text-sm text-brand-700 hover:bg-brand-50 hover:underline";
 
 const mensaje = (e: unknown, def: string) => (e as { message?: string })?.message || def;
 
@@ -507,7 +511,7 @@ function HistorialCerradas({ onDetalle }: { onDetalle: (id: number) => void }) {
                     <div className="font-num text-xl font-bold text-text-strong">{formatMiles(c.total)}</div>
                     <button
                       type="button"
-                      className="text-xs text-brand-700 hover:underline"
+                      className={LINK_TACTIL}
                       onClick={() => onDetalle(c.CuentaAbiertaId)}
                     >
                       Ver detalle
@@ -570,12 +574,15 @@ function TarjetaCuenta({
         <div className="min-w-0">
           <button
             type="button"
-            className="truncate text-left text-lg font-semibold text-text-strong hover:underline disabled:no-underline"
+            className="group flex max-w-full items-center gap-1.5 text-left text-lg font-semibold text-text-strong disabled:cursor-default"
             onClick={onRenombrar}
             disabled={!puedeEditar}
             title={puedeEditar ? "Cambiar nombre" : undefined}
           >
-            {c.CuentaAbiertaNombre}
+            <span className="truncate group-enabled:group-hover:underline">{c.CuentaAbiertaNombre}</span>
+            {puedeEditar && (
+              <PencilSquareIcon className="h-4 w-4 shrink-0 text-text-muted group-hover:text-brand-700" aria-hidden="true" />
+            )}
           </button>
           <div className="text-xs text-text-muted">
             {c.cliente_nombre && (
@@ -589,7 +596,7 @@ function TarjetaCuenta({
         </div>
         <div className="text-right">
           <div className="font-num text-xl font-bold text-text-strong">{formatMiles(c.total)}</div>
-          <button type="button" className="text-xs text-brand-700 hover:underline" onClick={onDetalle}>
+          <button type="button" className={LINK_TACTIL} onClick={onDetalle}>
             Ver detalle
           </button>
         </div>
@@ -618,11 +625,11 @@ function TarjetaCuenta({
                   <button
                     type="button"
                     onClick={() => onQuitar(i.CuentaAbiertaItemId, textoUltima)}
-                    className="rounded p-0.5 text-text-muted hover:bg-danger-50 hover:text-danger-700"
+                    className="-my-1.5 rounded p-1.5 text-text-muted hover:bg-danger-50 hover:text-danger-700"
                     aria-label={g.itemIds.length > 1 ? `Quitar la última anotación: ${textoUltima}` : `Quitar ${texto}`}
                     title={g.itemIds.length > 1 ? `Quitar la última anotación (${textoUltima})` : undefined}
                   >
-                    <XMarkIcon className="h-4 w-4" />
+                    <XMarkIcon className="h-5 w-5" />
                   </button>
                 )}
               </span>
@@ -648,7 +655,11 @@ function TarjetaCuenta({
           </div>
         )}
         {puedeAnular && (
-          <button type="button" onClick={onAnular} className="w-full text-center text-xs text-danger-700 hover:underline">
+          <button
+            type="button"
+            onClick={onAnular}
+            className="min-h-8 w-full rounded text-center text-sm text-danger-700 hover:bg-danger-50 hover:underline"
+          >
             Anular cuenta
           </button>
         )}
@@ -894,8 +905,9 @@ function ModalAnotar({
                 disabled={enviando}
                 onClick={() => tocarFrecuente(f)}
                 title={f.ProductoNombre}
+                className="min-h-11 text-left sm:min-h-9"
               >
-                <span className="max-w-[11rem] truncate">{f.ProductoNombre}</span>
+                <span className="line-clamp-2 max-w-[13rem] whitespace-normal leading-tight">{f.ProductoNombre}</span>
                 <span className="font-num text-text-muted">
                   {precioUnidad(f) && Number(f.ProductoServicio) !== 1 ? formatMiles(precioUnidad(f)) : "a mano"}
                 </span>
@@ -1000,14 +1012,18 @@ function ModalAnotar({
         </form>
       )}
 
-      {error && <p className="text-sm text-danger-700">{error}</p>}
+      {error && (
+        <p role="alert" className="text-sm text-danger-700">
+          {error}
+        </p>
+      )}
       {ultimo && !error && (
-        <p className="flex items-center gap-3 text-sm text-success-700">
-          <span>Anotado: {ultimo}</span>
+        <p className="flex items-center gap-2 text-sm text-success-700">
+          <span role="status">Anotado: {ultimo}</span>
           {puedeDeshacer && ultimoItemId && (
             <button
               type="button"
-              className="text-xs font-medium text-brand-700 hover:underline disabled:opacity-50"
+              className="min-h-8 rounded px-2 text-sm font-medium text-brand-700 hover:bg-brand-50 hover:underline disabled:opacity-50"
               onClick={deshacer}
               disabled={enviando}
             >
@@ -1016,14 +1032,18 @@ function ModalAnotar({
           )}
         </p>
       )}
-      {deshecho && !ultimo && !error && <p className="text-sm text-text-muted">Quitado: {deshecho}</p>}
+      {deshecho && !ultimo && !error && (
+        <p role="status" className="text-sm text-text-muted">
+          Quitado: {deshecho}
+        </p>
+      )}
 
-      <div className="flex items-center justify-between border-t border-border pt-3 text-sm">
-        <span className="text-text-muted">
+      <div className="flex flex-col gap-2 border-t border-border pt-3 text-sm sm:flex-row sm:items-center sm:justify-between">
+        <span className="whitespace-nowrap text-text-muted">
           {cuenta.items.length} {cuenta.items.length === 1 ? "línea" : "líneas"} · total{" "}
           <span className="font-num font-semibold text-text-strong">Gs. {formatMiles(cuenta.total)}</span>
         </span>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
           {puedeCobrar && cuenta.total > 0 && (
             <>
               <Button size="sm" variant="secondary" disabled={enviando} onClick={() => onCobrar(cuenta, true)}>
@@ -1148,7 +1168,11 @@ function ModalAnular({
           className="mt-1 block w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-text focus:border-brand-700 focus:outline-none focus:ring-1 focus:ring-brand-700"
         />
       </label>
-      {error && <p className="text-sm text-danger-700">{error}</p>}
+      {error && (
+        <p role="alert" className="text-sm text-danger-700">
+          {error}
+        </p>
+      )}
       <div className="flex justify-end gap-2">
         <Button variant="ghost" onClick={onClose} disabled={enviando}>
           Volver
