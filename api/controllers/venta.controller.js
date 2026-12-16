@@ -331,6 +331,7 @@ exports.confirmar = async (req, res) => {
         localId: AlmacenOrigenId,
         credito: cuentaCliente > 0,
         itemsCargados: CuentaAbiertaItems,
+        local: await CuentaAbierta.alcanceDe(req.user),
       });
     }
 

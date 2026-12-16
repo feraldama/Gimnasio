@@ -39,12 +39,8 @@ async function localDe(req, pedido) {
  * Local al que se limitan las operaciones por id: el del usuario si no es
  * admin; null (todos) para un admin o un usuario sin local asignado.
  */
-async function alcanceDe(req) {
-  if (req.user.isAdmin === "S") return null;
-  const [rows] = await db
-    .promise()
-    .query("SELECT LocalId FROM usuario WHERE UsuarioId = ?", [req.user.id]);
-  return Number(rows[0]?.LocalId) || null;
+function alcanceDe(req) {
+  return Cuenta.alcanceDe(req.user);
 }
 
 /** ClienteId opcional: vacío → null; si viene, tiene que ser un id válido. */

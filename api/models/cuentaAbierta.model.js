@@ -48,6 +48,18 @@ function verificarLocal(cuenta, local) {
 }
 
 /** Bloquea la cuenta y exige que esté abierta (y del local). Devuelve la fila. */
+/**
+ * Local al que se limitan las operaciones por id: el del usuario si no es
+ * admin; null (todos) para un admin o un usuario sin local asignado.
+ */
+async function alcanceDe(user) {
+  if (user.isAdmin === "S") return null;
+  const [rows] = await db
+    .promise()
+    .query("SELECT LocalId FROM usuario WHERE UsuarioId = ?", [user.id]);
+  return Number(rows[0]?.LocalId) || null;
+}
+
 async function bloquearAbierta(conn, cuentaId, local = null) {
   const [rows] = await conn.query(
     "SELECT * FROM cuentaabierta WHERE CuentaAbiertaId = ? FOR UPDATE",
@@ -210,9 +222,11 @@ async function anular(cuentaId, { motivo, usuarioId, local = null }) {
  *   itemsCargados   ids de las líneas que el POS cargó al carrito. Si alguien
  *                   anotó o quitó algo desde entonces, se rechaza: si no, lo
  *                   anotado después quedaría en una cuenta cerrada sin cobrar.
+ *   local           local del cajero (alcance, null = todos): como en el resto
+ *                   de las operaciones, no cobra cuentas de otro local (403).
  */
-async function prepararCobro(conn, cuentaId, { clienteId, localId, credito, itemsCargados }) {
-  const c = await bloquearAbierta(conn, cuentaId);
+async function prepararCobro(conn, cuentaId, { clienteId, localId, credito, itemsCargados, local = null }) {
+  const c = await bloquearAbierta(conn, cuentaId, local);
   if (Number(c.LocalId) !== Number(localId)) {
     throw fallo(400, "La cuenta es de otro local");
   }
@@ -263,6 +277,7 @@ module.exports = {
   quitarItem,
   anular,
   prepararCobro,
+  alcanceDe,
   cerrarConVenta,
   bloquearAbierta,
 };

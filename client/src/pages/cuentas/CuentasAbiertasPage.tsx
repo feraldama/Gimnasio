@@ -121,8 +121,13 @@ export default function CuentasAbiertasPage() {
     return () => clearInterval(t);
   }, [cargar, puedeLeer]);
 
-  /** Reemplaza una cuenta en la lista con la versión que devolvió la API. */
-  const actualizar = (c: CuentaAbierta) =>
+  /**
+   * Reemplaza una cuenta en la lista con la versión que devolvió la API. Esa
+   * versión trae también las líneas quitadas (para el detalle); la tarjeta,
+   * como el listado, muestra sólo las vigentes.
+   */
+  const actualizar = (cuenta: CuentaAbierta) => {
+    const c = { ...cuenta, items: cuenta.items.filter((i) => i.CuentaAbiertaItemAnulado === "N") };
     setCuentas((cs) =>
       c.CuentaAbiertaEstado === "A"
         ? cs.some((x) => x.CuentaAbiertaId === c.CuentaAbiertaId)
@@ -130,6 +135,7 @@ export default function CuentasAbiertasPage() {
           : [...cs, c]
         : cs.filter((x) => x.CuentaAbiertaId !== c.CuentaAbiertaId),
     );
+  };
 
   const abrir = async () => {
     const nombre = nombreNueva.trim();
