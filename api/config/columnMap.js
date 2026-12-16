@@ -210,7 +210,21 @@ module.exports = {
   "correccioncajaaccion": "CorreccionCajaAccion",
   "correccioncajamotivo": "CorreccionCajaMotivo",
   "correccioncajaantes": "CorreccionCajaAntes",
-  "correccioncajadespues": "CorreccionCajaDespues"
+  "correccioncajadespues": "CorreccionCajaDespues",
+  "cuentaabiertaid": "CuentaAbiertaId",
+  "cuentaabiertanombre": "CuentaAbiertaNombre",
+  "cuentaabiertaestado": "CuentaAbiertaEstado",
+  "cuentaabiertafecha": "CuentaAbiertaFecha",
+  "cuentaabiertacierre": "CuentaAbiertaCierre",
+  "cuentaabiertausuariocierre": "CuentaAbiertaUsuarioCierre",
+  "cuentaabiertamotivo": "CuentaAbiertaMotivo",
+  "cuentaabiertaitemid": "CuentaAbiertaItemId",
+  "cuentaabiertaitemcantidad": "CuentaAbiertaItemCantidad",
+  "cuentaabiertaitemprecio": "CuentaAbiertaItemPrecio",
+  "cuentaabiertaitemfecha": "CuentaAbiertaItemFecha",
+  "cuentaabiertaitemanulado": "CuentaAbiertaItemAnulado",
+  "cuentaabiertaitemanuladofecha": "CuentaAbiertaItemAnuladoFecha",
+  "cuentaabiertaitemanuladousuario": "CuentaAbiertaItemAnuladoUsuario"
 },
   pkByTable: {
   "almacen": "AlmacenId",
@@ -251,6 +265,8 @@ module.exports = {
   "cancha_credito": "CanchaCreditoId",
   "cancha_credito_pago": "CanchaCreditoId",
   "cancha_bloqueo": "CanchaBloqueoId",
-  "correccioncaja": "CorreccionCajaId"
+  "correccioncaja": "CorreccionCajaId",
+  "cuentaabierta": "CuentaAbiertaId",
+  "cuentaabiertaitem": "CuentaAbiertaItemId"
 },
 };

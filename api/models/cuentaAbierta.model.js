@@ -1,0 +1,225 @@
+// Cuentas abiertas: el "cuaderno" de torneos (migración 032).
+//
+// Anotar no mueve caja ni stock. La cuenta se cierra cuando se cobra por el
+// POS: /venta/confirmar con CuentaAbiertaId llama a cerrarConVenta dentro de
+// la misma transacción que crea la venta, así una cuenta nunca queda cobrada
+// sin venta ni se cobra dos veces.
+//
+// Toda operación que cambia una cuenta bloquea su fila (FOR UPDATE) y
+// verifica que siga abierta: dos cajeros pueden estar mirando la misma.
+//
+// Errores de negocio: objetos { status, message } (los pasa sendError tal
+// cual; ver utils/errors.js).
+const db = require("../config/db");
+
+const ESTADOS = { ABIERTA: "A", COBRADA: "C", CREDITO: "R", ANULADA: "X" };
+const CLIENTE_SIN_NOMBRE = 1;
+
+const fallo = (status, message) => ({ status, message });
+
+async function enTransaccion(fn) {
+  const conn = await db.promise().getConnection();
+  try {
+    await conn.beginTransaction();
+    const r = await fn(conn);
+    await conn.commit();
+    return r;
+  } catch (e) {
+    try {
+      await conn.rollback();
+    } catch (rbErr) {
+      console.error("Rollback falló:", rbErr);
+    }
+    throw e;
+  } finally {
+    conn.release();
+  }
+}
+
+/** Bloquea la cuenta y exige que esté abierta. Devuelve la fila. */
+async function bloquearAbierta(conn, cuentaId) {
+  const [rows] = await conn.query(
+    "SELECT * FROM cuentaabierta WHERE CuentaAbiertaId = ? FOR UPDATE",
+    [cuentaId]
+  );
+  const c = rows[0];
+  if (!c) throw fallo(404, "La cuenta no existe");
+  if (c.CuentaAbiertaEstado !== ESTADOS.ABIERTA) {
+    throw fallo(409, "La cuenta ya no está abierta (se cobró o se anuló)");
+  }
+  return c;
+}
+
+const SQL_ITEMS = `
+  SELECT i.CuentaAbiertaItemId, i.CuentaAbiertaId, i.ProductoId,
+         p.ProductoNombre, p.ProductoServicio,
+         i.CuentaAbiertaItemCantidad, i.CuentaAbiertaItemPrecio,
+         i.CuentaAbiertaItemFecha, i.UsuarioId,
+         i.CuentaAbiertaItemAnulado, i.CuentaAbiertaItemAnuladoFecha,
+         i.CuentaAbiertaItemAnuladoUsuario
+    FROM cuentaabiertaitem i
+    LEFT JOIN producto p ON p.ProductoId = i.ProductoId`;
+
+const SQL_CUENTAS = `
+  SELECT c.*, TRIM(COALESCE(cl.ClienteNombre, '') || ' ' || COALESCE(cl.ClienteApellido, '')) AS cliente_nombre
+    FROM cuentaabierta c
+    LEFT JOIN clientes cl ON cl.ClienteId = c.ClienteId`;
+
+/** Agrega a cada cuenta sus líneas y el total (sin las anuladas). */
+async function conItems(cuentas, { incluirAnulados }) {
+  if (cuentas.length === 0) return [];
+  const ids = cuentas.map((c) => c.CuentaAbiertaId);
+  const [items] = await db.promise().query(
+    `${SQL_ITEMS}
+      WHERE i.CuentaAbiertaId = ANY(?::int[])
+        ${incluirAnulados ? "" : "AND i.CuentaAbiertaItemAnulado = 'N'"}
+      ORDER BY i.CuentaAbiertaItemId`,
+    [ids]
+  );
+  return cuentas.map((c) => {
+    const propios = items.filter((i) => i.CuentaAbiertaId === c.CuentaAbiertaId);
+    const total = propios
+      .filter((i) => i.CuentaAbiertaItemAnulado === "N")
+      .reduce((a, i) => a + Number(i.CuentaAbiertaItemCantidad) * Number(i.CuentaAbiertaItemPrecio), 0);
+    return { ...c, items: propios, total };
+  });
+}
+
+/** Cuentas de un local en los estados pedidos (por defecto, las abiertas). */
+async function listar({ localId, estados = [ESTADOS.ABIERTA] }) {
+  const [cuentas] = await db.promise().query(
+    `${SQL_CUENTAS}
+      WHERE c.LocalId = ? AND c.CuentaAbiertaEstado = ANY(?::text[])
+      ORDER BY c.CuentaAbiertaId`,
+    [localId, estados]
+  );
+  return conItems(cuentas, { incluirAnulados: false });
+}
+
+/** Una cuenta con todas sus líneas, también las quitadas (para revisar). */
+async function obtener(cuentaId) {
+  const [cuentas] = await db.promise().query(
+    `${SQL_CUENTAS} WHERE c.CuentaAbiertaId = ?`,
+    [cuentaId]
+  );
+  if (!cuentas[0]) throw fallo(404, "La cuenta no existe");
+  return (await conItems(cuentas, { incluirAnulados: true }))[0];
+}
+
+async function validarCliente(conn, clienteId) {
+  if (clienteId === null) return;
+  const [rows] = await conn.query("SELECT ClienteId FROM clientes WHERE ClienteId = ?", [clienteId]);
+  if (!rows[0]) throw fallo(400, "El cliente no existe");
+}
+
+async function crear({ nombre, clienteId = null, localId, usuarioId }) {
+  return enTransaccion(async (conn) => {
+    await validarCliente(conn, clienteId);
+    const r = await conn.query(
+      `INSERT INTO cuentaabierta (CuentaAbiertaNombre, ClienteId, LocalId, UsuarioId)
+       VALUES (?, ?, ?, ?)`,
+      [nombre, clienteId, localId, usuarioId]
+    );
+    return insertId(r);
+  });
+}
+
+// conn.query devuelve [rows] y el adapter cuelga insertId del arreglo de filas.
+const insertId = (r) => (Array.isArray(r) ? r[0]?.insertId ?? r.insertId : r.insertId);
+
+async function actualizar(cuentaId, { nombre, clienteId }) {
+  return enTransaccion(async (conn) => {
+    await bloquearAbierta(conn, cuentaId);
+    await validarCliente(conn, clienteId);
+    await conn.query(
+      "UPDATE cuentaabierta SET CuentaAbiertaNombre = ?, ClienteId = ? WHERE CuentaAbiertaId = ?",
+      [nombre, clienteId, cuentaId]
+    );
+  });
+}
+
+async function agregarItem(cuentaId, { productoId, cantidad, precio, usuarioId }) {
+  return enTransaccion(async (conn) => {
+    await bloquearAbierta(conn, cuentaId);
+    const [prods] = await conn.query(
+      "SELECT ProductoId, ProductoPrecioVenta FROM producto WHERE ProductoId = ?",
+      [productoId]
+    );
+    if (!prods[0]) throw fallo(400, "El producto no existe");
+    const precioFinal = precio === null ? Number(prods[0].ProductoPrecioVenta) || 0 : precio;
+    const r = await conn.query(
+      `INSERT INTO cuentaabiertaitem (CuentaAbiertaId, ProductoId, CuentaAbiertaItemCantidad,
+          CuentaAbiertaItemPrecio, UsuarioId)
+       VALUES (?, ?, ?, ?, ?)`,
+      [cuentaId, productoId, cantidad, precioFinal, usuarioId]
+    );
+    return insertId(r);
+  });
+}
+
+async function quitarItem(cuentaId, itemId, usuarioId) {
+  return enTransaccion(async (conn) => {
+    await bloquearAbierta(conn, cuentaId);
+    const [rows] = await conn.query(
+      `UPDATE cuentaabiertaitem
+          SET CuentaAbiertaItemAnulado = 'S', CuentaAbiertaItemAnuladoFecha = NOW(),
+              CuentaAbiertaItemAnuladoUsuario = ?
+        WHERE CuentaAbiertaItemId = ? AND CuentaAbiertaId = ? AND CuentaAbiertaItemAnulado = 'N'
+        RETURNING CuentaAbiertaItemId`,
+      [usuarioId, itemId, cuentaId]
+    );
+    if (!rows[0]) throw fallo(404, "La línea no existe en esta cuenta o ya se quitó");
+  });
+}
+
+async function anular(cuentaId, { motivo, usuarioId }) {
+  return enTransaccion(async (conn) => {
+    await bloquearAbierta(conn, cuentaId);
+    await conn.query(
+      `UPDATE cuentaabierta
+          SET CuentaAbiertaEstado = 'X', CuentaAbiertaMotivo = ?,
+              CuentaAbiertaCierre = NOW(), CuentaAbiertaUsuarioCierre = ?
+        WHERE CuentaAbiertaId = ?`,
+      [motivo, usuarioId, cuentaId]
+    );
+  });
+}
+
+/**
+ * Cierra la cuenta con la venta que la cobró. Va dentro de la transacción de
+ * /venta/confirmar (la abre y la confirma quien llama).
+ *   credito  la venta fue (en parte) a cuenta del cliente → estado R; exige
+ *            un cliente registrado para poder reclamarle la deuda.
+ */
+async function cerrarConVenta(conn, cuentaId, { ventaId, clienteId, localId, credito, usuarioId }) {
+  const c = await bloquearAbierta(conn, cuentaId);
+  if (Number(c.LocalId) !== Number(localId)) {
+    throw fallo(400, "La cuenta es de otro local");
+  }
+  if (credito && Number(clienteId) === CLIENTE_SIN_NOMBRE) {
+    throw fallo(
+      400,
+      "Para pasar la cuenta a crédito elegí o registrá al cliente (no puede ser SIN NOMBRE)"
+    );
+  }
+  await conn.query(
+    `UPDATE cuentaabierta
+        SET CuentaAbiertaEstado = ?, VentaId = ?, ClienteId = ?,
+            CuentaAbiertaCierre = NOW(), CuentaAbiertaUsuarioCierre = ?
+      WHERE CuentaAbiertaId = ?`,
+    [credito ? ESTADOS.CREDITO : ESTADOS.COBRADA, ventaId, clienteId, usuarioId, cuentaId]
+  );
+}
+
+module.exports = {
+  ESTADOS,
+  listar,
+  obtener,
+  crear,
+  actualizar,
+  agregarItem,
+  quitarItem,
+  anular,
+  cerrarConVenta,
+  bloquearAbierta,
+};

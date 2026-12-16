@@ -27,6 +27,8 @@ const LECTORES_CATALOGO = [
   "REPORTES",
   // Corrección de caja: "cargar venta faltante" elige productos del catálogo.
   "CORRECCIONCAJA",
+  // Cuentas abiertas: anotar consumos elige productos del catálogo.
+  "CUENTASABIERTAS",
 ];
 
 // Igual que arriba pero sin los reportes: quien elige un almacén está
