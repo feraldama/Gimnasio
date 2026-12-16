@@ -11,7 +11,7 @@ describe(
   "cuentas abiertas",
   { skip: HABILITADO ? false : "definir RUN_DB_TESTS=1 para correr con base" },
   () => {
-    let db, ctrl, ventaCtrl, Cuenta;
+    let db, ctrl, ventaCtrl, corrCtrl, Cuenta;
     // Cajero del local 1 (no admin) y admin sin local.
     const cajero = { id: "test-ctaab-cajero", isAdmin: "N", local: 1 };
     const admin = { id: "test-ctaab-admin", isAdmin: "S", local: 0 };
@@ -48,6 +48,7 @@ describe(
       ctrl = require("../../controllers/cuentaAbierta.controller");
       ventaCtrl = require("../../controllers/venta.controller");
       Cuenta = require("../../models/cuentaAbierta.model");
+      corrCtrl = require("../../controllers/correccion.controller");
       await limpiar();
       for (const u of [cajero, admin, cajero2]) {
         await q(
@@ -156,6 +157,24 @@ describe(
       const sinProd = await anotar(cajero, id, { ProductoId: 2147483000, Cantidad: 1 });
       assert.equal(sinProd.status, 400);
       assert.equal(sinProd.body.message, "El producto no existe");
+    });
+
+    test("S14: anotar devuelve la línea creada, aunque otro anote a la vez", async () => {
+      const id = (await abrir(cajero, { Nombre: "TEST-CTAAB Deshacer" })).body.data.CuentaAbiertaId;
+      for (let vuelta = 0; vuelta < 5; vuelta++) {
+        const [a, b] = await Promise.all([
+          anotar(cajero, id, { ProductoId: ids.producto, Cantidad: 1, Precio: 1000 + vuelta }),
+          anotar(admin, id, { ProductoId: ids.producto, Cantidad: 2, Precio: 2000 + vuelta }),
+        ]);
+        for (const [r, user, cant] of [[a, cajero, 1], [b, admin, 2]]) {
+          assert.equal(r.status, 201);
+          assert.ok(Number.isInteger(r.body.itemId) && r.body.itemId > 0);
+          const linea = r.body.data.items.find((i) => i.CuentaAbiertaItemId === r.body.itemId);
+          assert.ok(linea, "la línea devuelta está en la cuenta");
+          assert.equal(linea.UsuarioId, user.id);
+          assert.equal(linea.CuentaAbiertaItemCantidad, cant);
+        }
+      }
     });
 
     test("S2: quitar una línea la marca anulada, no la borra", async () => {
@@ -483,6 +502,27 @@ describe(
       const antes = await q("SELECT CuentaAbiertaId, CuentaAbiertaEstado FROM cuentaabierta ORDER BY 1");
       assert.equal((await anular(suelta.body.data.VentaId)).status, 200);
       assert.deepEqual(await q("SELECT CuentaAbiertaId, CuentaAbiertaEstado FROM cuentaabierta ORDER BY 1"), antes);
+    });
+
+    test("S13: anular desde Correcciones también la reabre; sin cuenta, la respuesta no cambia", async () => {
+      const anularCorr = (ventaId) =>
+        llamar(corrCtrl.anularVenta, req(admin, { params: { id: String(ventaId) }, body: { motivo: "TEST-CTAAB motivo" } }));
+      const id = await cuentaConConsumo("TEST-CTAAB ReabrirCorr");
+      const v = await confirmar(id);
+      assert.equal(v.status, 201, v.body.message);
+      const r = await anularCorr(v.body.data.VentaId);
+      assert.equal(r.status, 200, r.body.message);
+      assert.deepEqual(r.body.data.cuentasReabiertas, [id]);
+      assert.equal((await estadoDe(id)).CuentaAbiertaEstado, "A");
+      const otra = await confirmar(id);
+      assert.equal(otra.status, 201, otra.body.message);
+      assert.equal((await estadoDe(id)).CuentaAbiertaEstado, "C");
+
+      const suelta = await confirmar(undefined);
+      assert.equal(suelta.status, 201, suelta.body.message);
+      const r2 = await anularCorr(suelta.body.data.VentaId);
+      assert.equal(r2.status, 200, r2.body.message);
+      assert.deepEqual(Object.keys(r2.body.data), ["correccionId", "turno", "movimientos"]);
     });
 
     test("S11: productos frecuentes del local (ventas y cuentas de 30 días, sin lo quitado)", async () => {

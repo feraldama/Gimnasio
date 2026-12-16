@@ -105,7 +105,9 @@ export const anotarEnCuenta = async (
   body: { ProductoId: number; Cantidad: number; Precio?: number },
 ) => {
   try {
-    return (await api.post(`/cuentas-abiertas/${id}/items`, body)).data.data as CuentaAbierta;
+    const r = (await api.post(`/cuentas-abiertas/${id}/items`, body)).data;
+    // itemId: la línea que creó este pedido (para "Deshacer").
+    return { cuenta: r.data as CuentaAbierta, itemId: Number(r.itemId) || null };
   } catch (error) {
     throw falla(error, "No se pudo anotar");
   }

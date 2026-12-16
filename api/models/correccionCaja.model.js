@@ -308,7 +308,12 @@ async function anularVentaTx(conn, { ventaId, motivo, usuarioId, autorizar }) {
     },
   });
 
-  return { correccionId, turno, movimientos: movs.length, cuentasReabiertas };
+  return {
+    correccionId,
+    turno,
+    movimientos: movs.length,
+    ...(cuentasReabiertas.length ? { cuentasReabiertas } : {}),
+  };
 }
 
 /**

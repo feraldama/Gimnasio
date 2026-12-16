@@ -621,13 +621,9 @@ function ModalAnotar({
     setEnviando(true);
     setError(null);
     try {
-      const antes = new Set(cuenta.items.map((i) => i.CuentaAbiertaItemId));
-      const c = await anotarEnCuenta(cuenta.CuentaAbiertaId, body);
+      const { cuenta: c, itemId } = await anotarEnCuenta(cuenta.CuentaAbiertaId, body);
       onAnotado(c);
-      const nuevas = c.items
-        .filter((i) => i.CuentaAbiertaItemAnulado === "N" && !antes.has(i.CuentaAbiertaItemId))
-        .map((i) => i.CuentaAbiertaItemId);
-      setUltimoItemId(nuevas.length ? Math.max(...nuevas) : null);
+      setUltimoItemId(itemId);
       setDeshecho(null);
       setUltimo(texto);
       setElegido(null);

@@ -128,8 +128,10 @@ exports.agregarItem = async (req, res) => {
     const v = validarItem(req.body);
     if (v.error) return res.status(400).json({ success: false, message: v.error });
     const local = await alcanceDe(req);
-    await Cuenta.agregarItem(id, { ...v, usuarioId: req.user.id, local });
-    res.status(201).json({ success: true, data: await Cuenta.obtener(id) });
+    const itemId = await Cuenta.agregarItem(id, { ...v, usuarioId: req.user.id, local });
+    // itemId: la línea que creó este pedido ("Deshacer" quita esa y no la
+    // que otro cajero haya anotado al mismo tiempo).
+    res.status(201).json({ success: true, data: await Cuenta.obtener(id), itemId: Number(itemId) });
   } catch (e) {
     responderError(res, e);
   }
