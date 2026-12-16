@@ -65,6 +65,9 @@ const CorreccionCajaPage = lazy(
 const ReporteCobranzaPage = lazy(
   () => import("./pages/pagos/ReporteCobranzaPage")
 );
+const CuentasAbiertasPage = lazy(
+  () => import("./pages/cuentas/CuentasAbiertasPage")
+);
 const AsistenciaPage = lazy(() => import("./pages/asistencia/AsistenciaPage"));
 const ConfiguracionPage = lazy(
   () => import("./pages/configuracion/ConfiguracionPage")
@@ -205,6 +208,7 @@ function App() {
               <Route path="/pagos" element={<PagosPage />} />
               <Route path="/movimientos-dia" element={<MovimientosDiaPage />} />
               <Route path="/correccion-caja" element={<CorreccionCajaPage />} />
+              <Route path="/cuentas-abiertas" element={<CuentasAbiertasPage />} />
               <Route
                 path="/reporte-cobranza"
                 element={<ReporteCobranzaPage />}

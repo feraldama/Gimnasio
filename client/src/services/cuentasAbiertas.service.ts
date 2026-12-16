@@ -1,0 +1,120 @@
+import api from "./api";
+import type { AxiosError } from "axios";
+
+/** A abierta · C cobrada · R pasada a crédito · X anulada */
+export type EstadoCuenta = "A" | "C" | "R" | "X";
+
+export interface CuentaAbiertaItem {
+  CuentaAbiertaItemId: number;
+  CuentaAbiertaId: number;
+  ProductoId: number;
+  ProductoNombre: string | null;
+  ProductoServicio: number | null;
+  CuentaAbiertaItemCantidad: number;
+  /** Precio por unidad al momento de anotar. */
+  CuentaAbiertaItemPrecio: number;
+  CuentaAbiertaItemFecha: string;
+  UsuarioId: string | null;
+  CuentaAbiertaItemAnulado: "S" | "N";
+  CuentaAbiertaItemAnuladoFecha: string | null;
+  CuentaAbiertaItemAnuladoUsuario: string | null;
+}
+
+export interface CuentaAbierta {
+  CuentaAbiertaId: number;
+  CuentaAbiertaNombre: string;
+  ClienteId: number | null;
+  cliente_nombre: string;
+  LocalId: number;
+  CuentaAbiertaEstado: EstadoCuenta;
+  CuentaAbiertaFecha: string;
+  UsuarioId: string | null;
+  VentaId: number | null;
+  CuentaAbiertaCierre: string | null;
+  CuentaAbiertaUsuarioCierre: string | null;
+  CuentaAbiertaMotivo: string | null;
+  items: CuentaAbiertaItem[];
+  /** Suma de las líneas no quitadas. */
+  total: number;
+}
+
+const falla = (error: unknown, mensaje: string) => {
+  const e = error as AxiosError<{ message?: string }>;
+  return e.response?.data || { message: mensaje };
+};
+
+export const getCuentasAbiertas = async (estado?: EstadoCuenta[]): Promise<CuentaAbierta[]> => {
+  try {
+    const r = await api.get("/cuentas-abiertas", {
+      params: estado?.length ? { estado: estado.join(",") } : {},
+    });
+    return r.data.data;
+  } catch (error) {
+    throw falla(error, "No se pudieron cargar las cuentas");
+  }
+};
+
+export const getCuentaAbierta = async (id: number): Promise<CuentaAbierta> => {
+  try {
+    return (await api.get(`/cuentas-abiertas/${id}`)).data.data;
+  } catch (error) {
+    throw falla(error, "No se pudo cargar la cuenta");
+  }
+};
+
+export const abrirCuenta = async (body: { Nombre: string; ClienteId?: number | null }) => {
+  try {
+    return (await api.post("/cuentas-abiertas", body)).data.data as CuentaAbierta;
+  } catch (error) {
+    throw falla(error, "No se pudo abrir la cuenta");
+  }
+};
+
+export const editarCuenta = async (
+  id: number,
+  body: { Nombre: string; ClienteId?: number | null },
+) => {
+  try {
+    return (await api.put(`/cuentas-abiertas/${id}`, body)).data.data as CuentaAbierta;
+  } catch (error) {
+    throw falla(error, "No se pudo guardar la cuenta");
+  }
+};
+
+export const anotarEnCuenta = async (
+  id: number,
+  body: { ProductoId: number; Cantidad: number; Precio?: number },
+) => {
+  try {
+    return (await api.post(`/cuentas-abiertas/${id}/items`, body)).data.data as CuentaAbierta;
+  } catch (error) {
+    throw falla(error, "No se pudo anotar");
+  }
+};
+
+export const quitarDeCuenta = async (id: number, itemId: number) => {
+  try {
+    return (await api.delete(`/cuentas-abiertas/${id}/items/${itemId}`)).data.data as CuentaAbierta;
+  } catch (error) {
+    throw falla(error, "No se pudo quitar la línea");
+  }
+};
+
+export const anularCuenta = async (id: number, motivo: string) => {
+  try {
+    return (await api.post(`/cuentas-abiertas/${id}/anular`, { Motivo: motivo })).data
+      .data as CuentaAbierta;
+  } catch (error) {
+    throw falla(error, "No se pudo anular la cuenta");
+  }
+};
+
+/**
+ * Lo que la pantalla de cuentas le pasa al POS al cobrar (navigate state).
+ * credito: "Pasar a su cuenta" (el cajero elige al cliente y paga con Cuenta
+ * cliente).
+ */
+export interface CobroCuentaState {
+  cuentaAbierta: CuentaAbierta;
+  credito: boolean;
+}

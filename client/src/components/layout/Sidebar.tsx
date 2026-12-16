@@ -94,6 +94,7 @@ const navigation: NavigationItem[] = [
     icon: <ShoppingCartIcon className="h-7 w-6" />,
     children: [
       { name: "Ventas (POS)", href: "/ventas" },
+      { name: "Cuentas abiertas", href: "/cuentas-abiertas" },
       { name: "Compras", href: "/compras" },
       { name: "Productos", href: "/products" },
       { name: "Combos", href: "/combos" },
