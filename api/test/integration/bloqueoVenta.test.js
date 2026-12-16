@@ -21,7 +21,7 @@ describe(
   "ventas simultáneas: bloqueos y stock",
   { skip: HABILITADO ? false : "definir RUN_DB_TESTS=1 para correr con base" },
   () => {
-    let db, ventaTx, ventaCtrl, Correccion;
+    let db, ventaTx, ventaCtrl, compraCtrl, Correccion;
     const USUARIO = "test-bloqueo-venta";
     const ALMACEN = 1;
     const ids = {};
@@ -34,6 +34,7 @@ describe(
       db = require("../../config/db");
       ventaTx = require("../../models/ventaTx");
       ventaCtrl = require("../../controllers/venta.controller");
+      compraCtrl = require("../../controllers/compra.controller");
       Correccion = require("../../models/correccionCaja.model");
       await limpiar();
       await q(
@@ -46,8 +47,8 @@ describe(
         ids[`producto${n}`] = (
           await q(
             `INSERT INTO producto (ProductoNombre, ProductoPrecioVenta, ProductoPrecioUnitario,
-               ProductoServicio, ProductoCantidadCaja, ProductoStock, ProductoStockUnitario)
-             VALUES (?, 120000, 10000, 0, 12, 50, 0)`,
+               ProductoServicio, ProductoCantidadCaja, ProductoStock, ProductoStockUnitario, ProductoPrecioPromedio)
+             VALUES (?, 120000, 10000, 0, 12, 50, 0, 50000)`,
             [`TEST-BLOQUEO ${n}`]
           )
         ).insertId;
@@ -55,6 +56,7 @@ describe(
       ids.cliente = (
         await q(`INSERT INTO clientes (ClienteRUC, ClienteNombre, ClienteTipo) VALUES ('', 'TEST-BLOQUEO', 'MI')`)
       ).insertId;
+      ids.proveedor = (await q("SELECT MIN(ProveedorId) AS id FROM proveedor"))[0].id;
       for (const n of [1, 2]) {
         ids[`caja${n}`] = (await q(`INSERT INTO caja (CajaDescripcion, CajaMonto) VALUES (?, 0)`, [`TEST-BLOQUEO ${n}`])).insertId;
       }
@@ -63,6 +65,11 @@ describe(
     async function limpiar() {
       const ventas = `SELECT VentaId FROM venta WHERE VentaUsuario = '${USUARIO}'`;
       await q(`DELETE FROM correccioncaja WHERE UsuarioId = ?`, [USUARIO]);
+      const compras = `SELECT CompraId FROM compra WHERE UsuarioId = '${USUARIO}'`;
+      await q(`DELETE FROM facturacreditopago WHERE FacturaCreditoId IN (SELECT FacturaCreditoId FROM facturacredito WHERE CompraId IN (${compras}))`).catch(() => {});
+      await q(`DELETE FROM facturacredito WHERE CompraId IN (${compras})`).catch(() => {});
+      await q(`DELETE FROM compraproducto WHERE CompraId IN (${compras})`);
+      await q(`DELETE FROM compra WHERE UsuarioId = ?`, [USUARIO]);
       await q(`DELETE FROM registrodiariocaja WHERE UsuarioId = ?`, [USUARIO]);
       await q(`DELETE FROM registrodiariocaja WHERE CajaId IN (SELECT CajaId FROM caja WHERE CajaDescripcion LIKE 'TEST-BLOQUEO%')`);
       await q(`DELETE FROM ventacreditopago WHERE VentaCreditoId IN (SELECT VentaCreditoId FROM ventacredito WHERE VentaId IN (${ventas}))`);
@@ -252,6 +259,42 @@ describe(
       sinError(resultados);
       assert.ok(devolucion.status < 300, JSON.stringify(devolucion));
       assert.equal(await unidades(ids.productoA), antes + 24, "vuelven la caja anulada y la devuelta");
+    });
+
+    /** Llama a un controlador y devuelve { status, body }. */
+    async function llamar(fn, req) {
+      let status = 200;
+      let body;
+      await fn(req, { status(x) { status = x; return this; }, json(b) { body = b; return this; } });
+      return { status, body };
+    }
+
+    test("cargar una compra mientras se confirma una venta de la misma caja y producto: las dos terminan", async () => {
+      const antes = await unidades(ids.productoA);
+      let compra;
+      const resultados = await cruzar(
+        // La venta ya bloqueó la caja y todavía no tocó el stock.
+        (sql) => /FROM caja WHERE CajaId/i.test(sql),
+        (conn) => ventaTx.confirmarVentaTx(conn, datosVenta(ids.caja1, [linea(ids.productoA, 1)])),
+        async () => {
+          compra = await llamar(compraCtrl.confirmar, {
+            body: {
+              CompraFecha: new Date().toISOString().slice(0, 10),
+              CompraFactura: "990001",
+              CompraTipo: "CO",
+              Entregado: 50000,
+              Total: 50000,
+              UsuarioId: USUARIO,
+              CajaId: ids.caja1,
+              Productos: [{ ProductoId: ids.productoA, CompraProductoCantidad: 1, CompraProductoPrecio: 50000, AlmacenId: ALMACEN, ProveedorId: ids.proveedor }],
+            },
+          });
+          return compra;
+        }
+      );
+      sinError(resultados);
+      assert.equal(compra.status, 201, JSON.stringify(compra.body));
+      assert.equal(await unidades(ids.productoA), antes, "entra una caja y sale una");
     });
   }
 );

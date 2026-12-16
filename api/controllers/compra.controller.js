@@ -2,6 +2,7 @@ const Compra = require("../models/compra.model");
 const { sendError } = require("../utils/errors");
 const CompraProducto = require("../models/compraproducto.model");
 const db = require("../config/db");
+const { bloquearCajaYProductos } = require("../models/ventaTx");
 const {
   sumarUnidades,
   restarUnidadesReverseCompra,
@@ -76,6 +77,9 @@ exports.confirmar = async (req, res) => {
   const conn = await db.promise().getConnection();
   try {
     await conn.beginTransaction();
+    // Caja y productos en el orden común de ventas y compras, para no
+    // trabarse con una venta o una anulación (ver ventaTx.bloquearCajaYProductos).
+    await bloquearCajaYProductos(conn, CajaId, Productos.map((x) => x.ProductoId));
 
     // 1. Próximo CompraId (la tabla SÍ es SERIAL acá; uso RETURNING vía
     // adapter para tomar el id recién insertado).
@@ -584,6 +588,8 @@ exports.deleteCompra = async (req, res) => {
        FROM compraproducto WHERE CompraId = ?`,
       [compraId]
     );
+    // La caja ya se tocó arriba; los productos van en el orden común.
+    await bloquearCajaYProductos(conn, null, cpRows.map((cp) => cp.ProductoId));
     for (const cp of cpRows) {
       const productoId = cp.ProductoId;
       const cantidad =
