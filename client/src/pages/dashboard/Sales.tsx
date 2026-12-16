@@ -23,7 +23,8 @@ import { loadPdf } from "../../utils/lazyPdf";
 import { getEstadoAperturaPorUsuario } from "../../services/registrodiariocaja.service";
 import { getCajaById } from "../../services/cajas.service";
 import { getLocalById } from "../../services/locales.service";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
+import type { CobroCuentaState } from "../../services/cuentasAbiertas.service";
 import ActionButton from "../../components/common/Button/ActionButton";
 import PagoModal from "../../components/common/PagoModal";
 import InvoicePrintModal from "../../components/common/InvoicePrintModal";
@@ -66,6 +67,9 @@ export default function Sales() {
       // sin precio sugerido. `precioServicio` es el monto unitario que tipea.
       servicio: boolean;
       precioServicio: number;
+      // Línea traída de una cuenta abierta: precio por unidad anotado, que
+      // manda sobre el de lista, el mayorista y el combo.
+      precioFijo?: number;
     }[]
   >([]);
   const [busqueda, setBusqueda] = useState("");
@@ -125,6 +129,14 @@ export default function Sales() {
   const [cajaAperturada, setCajaAperturada] = useState<Caja | null>(null);
   const [localNombre, setLocalNombre] = useState("");
   const navigate = useNavigate();
+  const location = useLocation();
+  // Cuenta abierta que se está cobrando (viene de la pantalla Cuentas
+  // abiertas). La venta la cierra al confirmarse.
+  const [cuentaCobro, setCuentaCobro] = useState<{
+    id: number;
+    nombre: string;
+    credito: boolean;
+  } | null>(null);
   const [showPagoModal, setShowPagoModal] = useState(false);
   const [combos, setCombos] = useState<Combo[]>([]);
   const [selectedProductId, setSelectedProductId] = useState<number | null>(
@@ -160,6 +172,59 @@ export default function Sales() {
     if (searchInputRef.current) {
       searchInputRef.current.focus();
     }
+  }, []);
+
+  // Cobro de una cuenta abierta: sus líneas pasan al carrito con el precio
+  // anotado. Se lee una sola vez y se limpia el state de la navegación para
+  // que recargar la página no la vuelva a cargar.
+  useEffect(() => {
+    const st = location.state as CobroCuentaState | null;
+    if (!st?.cuentaAbierta) return;
+    const c = st.cuentaAbierta;
+    navigate(location.pathname, { replace: true, state: null });
+    setCuentaCobro({ id: c.CuentaAbiertaId, nombre: c.CuentaAbiertaNombre, credito: st.credito });
+    setCarrito(
+      c.items
+        .filter((i) => i.CuentaAbiertaItemAnulado === "N")
+        .map((i, idx) => {
+          const precio = Number(i.CuentaAbiertaItemPrecio);
+          const servicio = Number(i.ProductoServicio) === 1;
+          return {
+            id: i.ProductoId,
+            nombre: i.ProductoNombre || `Producto ${i.ProductoId}`,
+            precio,
+            imagen: resolveProductoImagen(i.ProductoId, false),
+            stock: 0,
+            cantidad: Number(i.CuentaAbiertaItemCantidad),
+            caja: false,
+            cartItemId: Date.now() + idx + Math.random(),
+            precioVenta: precio,
+            precioVentaMayorista: precio,
+            precioUnitario: precio,
+            // Servicio (cancha): el monto anotado queda como el tipeado, que
+            // el cajero puede seguir corrigiendo como siempre.
+            servicio,
+            precioServicio: servicio ? precio : 0,
+            ...(servicio ? {} : { precioFijo: precio }),
+          };
+        }),
+    );
+    if (c.ClienteId && c.ClienteId !== 1) {
+      setClienteSeleccionado({
+        ClienteId: c.ClienteId,
+        ClienteNombre: c.cliente_nombre || c.CuentaAbiertaNombre,
+        ClienteRUC: "",
+        ClienteTelefono: "",
+        ClienteTipo: "MI",
+        UsuarioId: "",
+        ClienteApellido: "",
+        ClienteDireccion: "",
+      });
+    } else if (st.credito) {
+      // Para pasarla a su cuenta hace falta el cliente registrado.
+      setShowClienteModal(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const agregarProducto = (producto: {
@@ -218,6 +283,7 @@ export default function Sales() {
 
   // Función para obtener el precio unitario según el check Caja
   const obtenerPrecio = (p: (typeof carrito)[0]) => {
+    if (p.precioFijo !== undefined) return p.precioFijo;
     // Servicio (cancha/pelota): precio unitario tipeado por el cajero.
     if (p.servicio) {
       return p.precioServicio;
@@ -242,6 +308,7 @@ export default function Sales() {
 
   // Función para obtener el total según el check Caja
   const obtenerTotal = (p: (typeof carrito)[0]) => {
+    if (p.precioFijo !== undefined) return p.precioFijo * p.cantidad;
     // Servicio (cancha/pelota): total = monto tipeado × cantidad.
     if (p.servicio) {
       return p.precioServicio * p.cantidad;
@@ -515,6 +582,22 @@ export default function Sales() {
       return;
     }
 
+    if (
+      cuentaCobro &&
+      !isDevolucion &&
+      Number(cuentaCliente) > 0 &&
+      Number(clienteSeleccionado?.ClienteId) === 1
+    ) {
+      setShowModal(false);
+      await Swal.fire({
+        icon: "warning",
+        title: "Elegí el cliente",
+        text: `Para pasar la cuenta de ${cuentaCobro.nombre} a crédito elegí o registrá al cliente (no puede ser SIN NOMBRE).`,
+      });
+      setShowClienteModal(true);
+      return;
+    }
+
     // Hora local del navegador. El parche UTC-4 viejo era para compensar un
     // bug del JVM/Tomcat de GeneXus que sumaba 1h al guardar; ahora vamos a
     // Node/PG directo y no hace falta.
@@ -530,7 +613,8 @@ export default function Sales() {
         p.cantidad,
         precioUnitario,
       );
-      const esCombo = combo && !p.caja && p.cantidad >= comboCantidad;
+      const esCombo =
+        combo && !p.caja && p.precioFijo === undefined && p.cantidad >= comboCantidad;
       return {
         ClienteId: clienteSeleccionado?.ClienteId,
         Producto: {
@@ -602,6 +686,7 @@ export default function Sales() {
             Combo: item.Producto.Combo === "S",
             ComboPrecio: Number(item.Producto.ComboPrecio),
           })),
+          ...(cuentaCobro ? { CuentaAbiertaId: cuentaCobro.id } : {}),
         });
       }
       if (printTicket) {
@@ -638,6 +723,10 @@ export default function Sales() {
         });
         setRefreshKey((k) => k + 1);
         searchInputRef.current?.focus();
+        if (cuentaCobro && !isDevolucionMode) {
+          setCuentaCobro(null);
+          navigate("/cuentas-abiertas");
+        }
       });
     } catch (error) {
       console.error(error);
@@ -646,7 +735,9 @@ export default function Sales() {
         title: "Error",
         text: isDevolucionMode
           ? "Error al realizar la devolución"
-          : "Error al realizar la venta",
+          : cuentaCobro
+            ? (error as { message?: string })?.message || "Error al realizar la venta"
+            : "Error al realizar la venta",
       });
     }
     // Limpiar estados de pago
@@ -946,6 +1037,28 @@ export default function Sales() {
       {/* Lado Izquierdo */}
       <div className="flex-1 bg-[#f5f8ff] p-4 flex flex-col justify-between">
         <div className="bg-white rounded-xl shadow-lg p-0 mb-4 flex flex-col max-h-[80vh] overflow-hidden">
+          {cuentaCobro && (
+            <div className="flex items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-6 py-3 text-sm text-amber-900">
+              <span>
+                {cuentaCobro.credito ? "Pasando a crédito" : "Cobrando"} la cuenta de{" "}
+                <strong>{cuentaCobro.nombre}</strong>
+                {cuentaCobro.credito
+                  ? ": elegí el cliente y en el pago usá Cuenta cliente."
+                  : ". Al confirmar el pago la cuenta queda cerrada."}
+              </span>
+              <button
+                type="button"
+                className="shrink-0 rounded border border-amber-300 px-3 py-1 font-medium hover:bg-amber-100"
+                onClick={() => {
+                  setCuentaCobro(null);
+                  setCarrito([]);
+                  navigate("/cuentas-abiertas");
+                }}
+              >
+                Volver a cuentas
+              </button>
+            </div>
+          )}
           <div className="flex-1 overflow-y-auto">
             <table className="w-full border-separate border-spacing-0">
               <thead>

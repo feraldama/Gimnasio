@@ -270,6 +270,8 @@ export interface ConfirmarVentaPayload {
     Transferencia?: number;
   };
   Productos: ConfirmarVentaProducto[];
+  /** Cuenta abierta que cobra esta venta: la API la cierra con la venta. */
+  CuentaAbiertaId?: number;
 }
 
 export const confirmarVenta = async (payload: ConfirmarVentaPayload) => {
