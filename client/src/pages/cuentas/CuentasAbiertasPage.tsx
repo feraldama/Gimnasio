@@ -24,6 +24,7 @@ import { useFocusTrap } from "../../hooks/useFocusTrap";
 import { useAuth } from "../../contexts/useAuth";
 import { getProductosAll } from "../../services/productos.service";
 import { getCombos } from "../../services/combos.service";
+import { getLocales } from "../../services/locales.service";
 import {
   abrirCuenta,
   anotarEnCuenta,
@@ -59,6 +60,13 @@ import { diaLocal, resumenCerradas } from "../../utils/cuentasAbiertasHistorial"
  */
 
 const REFRESCO_MS = 30000;
+/** Local elegido por un usuario sin local asignado (admin), para la próxima vez. */
+const CLAVE_LOCAL = "cuentasAbiertas.localId";
+
+interface LocalOpcion {
+  LocalId: number;
+  LocalNombre: string;
+}
 
 interface ProductoCatalogo {
   ProductoId: number;
@@ -115,6 +123,38 @@ export default function CuentasAbiertasPage() {
   const [anulando, setAnulando] = useState<CuentaAbierta | null>(null);
   // "Cerradas": historial del día para revisar lo que se cobró o anuló.
   const [vista, setVista] = useState<"abiertas" | "cerradas">("abiertas");
+  // Un usuario sin local asignado (admin, local "TODOS") elige de qué local
+  // ver y abrir cuentas; la API se lo exige. Los demás usan el suyo.
+  const localPropio = Number(user?.LocalId) || 0;
+  const [locales, setLocales] = useState<LocalOpcion[]>([]);
+  const [localElegido, setLocalElegido] = useState(() => Number(localStorage.getItem(CLAVE_LOCAL)) || 0);
+  const localId = localPropio || localElegido || null;
+
+  useEffect(() => {
+    if (localPropio || !puedeLeer) return;
+    getLocales(1, 200)
+      .then((r: { data?: LocalOpcion[] }) => {
+        const ls = (r.data || [])
+          .map((l) => ({ LocalId: Number(l.LocalId), LocalNombre: l.LocalNombre }))
+          .filter((l) => l.LocalId > 0);
+        setLocales(ls);
+        setLocalElegido((actual) => (ls.some((l) => l.LocalId === actual) ? actual : ls[0]?.LocalId || 0));
+        if (ls.length === 0) {
+          setError("No hay locales cargados para elegir");
+          setCargando(false);
+        }
+      })
+      .catch((e) => {
+        setError(mensaje(e, "No se pudieron cargar los locales"));
+        setCargando(false);
+      });
+  }, [localPropio, puedeLeer]);
+
+  const elegirLocal = (id: number) => {
+    localStorage.setItem(CLAVE_LOCAL, String(id));
+    setLocalElegido(id);
+    setTexto("");
+  };
 
   const verDetalle = async (id: number) => {
     try {
@@ -125,16 +165,17 @@ export default function CuentasAbiertasPage() {
   };
 
   const cargar = useCallback(async (silencioso = false) => {
+    if (!localId) return; // sin local todavía (admin cargando la lista de locales)
     if (!silencioso) setCargando(true);
     try {
-      setCuentas(await getCuentasAbiertas());
+      setCuentas(await getCuentasAbiertas(undefined, undefined, localId));
       setError(null);
     } catch (e) {
       setError(mensaje(e, "No se pudieron cargar las cuentas"));
     } finally {
       setCargando(false);
     }
-  }, []);
+  }, [localId]);
 
   useEffect(() => {
     if (!puedeLeer) return;
@@ -178,7 +219,7 @@ export default function CuentasAbiertasPage() {
     }
     setAbriendo(true);
     try {
-      const c = await abrirCuenta({ Nombre: nombre });
+      const c = await abrirCuenta({ Nombre: nombre, LocalId: localId });
       actualizar(c);
       setTexto("");
       setAnotando(c);
@@ -263,10 +304,26 @@ export default function CuentasAbiertasPage() {
           <p className="text-sm text-text-muted">
             {cuentas.length} {cuentas.length === 1 ? "cuenta" : "cuentas"} sin cobrar · Gs.{" "}
             <span className="font-num">{formatMiles(totalGeneral)}</span>
-            {user?.LocalId ? "" : " · usuario sin local asignado"}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {!localPropio && locales.length > 0 && (
+            <label className="flex items-center gap-2 text-sm text-text-muted">
+              Local
+              <select
+                value={localElegido}
+                onChange={(e) => elegirLocal(Number(e.target.value))}
+                aria-label="Local de las cuentas"
+                className="min-h-9 rounded-md border border-border bg-surface px-2 py-1 text-text"
+              >
+                {locales.map((l) => (
+                  <option key={l.LocalId} value={l.LocalId}>
+                    {l.LocalNombre}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {vista === "abiertas" && (
             <Button variant="ghost" leftIcon={ArrowPathIcon} onClick={() => cargar()} aria-label="Actualizar">
               Actualizar
@@ -298,7 +355,7 @@ export default function CuentasAbiertasPage() {
       </div>
 
       {vista === "cerradas" ? (
-        <HistorialCerradas onDetalle={verDetalle} />
+        <HistorialCerradas localId={localId} onDetalle={verDetalle} />
       ) : (
         <>
           <div className="space-y-1">
@@ -378,7 +435,7 @@ export default function CuentasAbiertasPage() {
       {anotando && (
         <ModalAnotar
           cuenta={cuentas.find((x) => x.CuentaAbiertaId === anotando.CuentaAbiertaId) || anotando}
-          localId={Number(user?.LocalId) || null}
+          localId={localId}
           puedeDeshacer={puedeEditar}
           puedeCobrar={puedeCobrar}
           onCobrar={(c, credito) => cobrar(c, credito)}
@@ -411,7 +468,7 @@ const ESTADO_CIERRE: Record<string, { texto: string; clase: string }> = {
  * Cuentas cerradas de un día (cobradas, pasadas a crédito o anuladas), para
  * revisar después qué se anotó, quién cerró y con qué venta. Sólo lectura.
  */
-function HistorialCerradas({ onDetalle }: { onDetalle: (id: number) => void }) {
+function HistorialCerradas({ localId, onDetalle }: { localId: number | null; onDetalle: (id: number) => void }) {
   const hoy = diaLocal();
   const [dia, setDia] = useState(hoy);
   const [cuentas, setCuentas] = useState<CuentaAbierta[]>([]);
@@ -420,16 +477,17 @@ function HistorialCerradas({ onDetalle }: { onDetalle: (id: number) => void }) {
   const [filtro, setFiltro] = useState("");
 
   const cargar = useCallback(async () => {
+    if (!localId) return;
     setCargando(true);
     try {
-      setCuentas(await getCuentasAbiertas(["C", "R", "X"], dia));
+      setCuentas(await getCuentasAbiertas(["C", "R", "X"], dia, localId));
       setError(null);
     } catch (e) {
       setError(mensaje(e, "No se pudieron cargar las cuentas"));
     } finally {
       setCargando(false);
     }
-  }, [dia]);
+  }, [dia, localId]);
 
   useEffect(() => {
     cargar();
@@ -772,7 +830,7 @@ function ModalAnotar({
       .then((r: { data: Combo[] }) => setCombos(r.data || []))
       .catch(() => setCombos([]));
     // Sin los botones se sigue anotando por búsqueda: un error no se muestra.
-    getProductosFrecuentes()
+    getProductosFrecuentes(localId)
       .then(setFrecuentes)
       .catch(() => setFrecuentes([]));
   }, [localId]);

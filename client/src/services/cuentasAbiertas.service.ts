@@ -43,13 +43,21 @@ const falla = (error: unknown, mensaje: string) => {
   return e.response?.data || { message: mensaje };
 };
 
-/** Sin fecha: las del estado pedido (por defecto, abiertas). Con fecha (AAAA-MM-DD): las cerradas ese día. */
-export const getCuentasAbiertas = async (estado?: EstadoCuenta[], fecha?: string): Promise<CuentaAbierta[]> => {
+/**
+ * Sin fecha: las del estado pedido (por defecto, abiertas). Con fecha (AAAA-MM-DD): las cerradas ese día.
+ * localId: sólo lo usa la API para un usuario sin local asignado (admin); a los demás les toca el suyo.
+ */
+export const getCuentasAbiertas = async (
+  estado?: EstadoCuenta[],
+  fecha?: string,
+  localId?: number | null,
+): Promise<CuentaAbierta[]> => {
   try {
     const r = await api.get("/cuentas-abiertas", {
       params: {
         ...(estado?.length ? { estado: estado.join(",") } : {}),
         ...(fecha ? { fecha } : {}),
+        ...(localId ? { localId } : {}),
       },
     });
     return r.data.data;
@@ -69,9 +77,9 @@ export interface ProductoFrecuente {
   Veces: number;
 }
 
-export const getProductosFrecuentes = async (): Promise<ProductoFrecuente[]> => {
+export const getProductosFrecuentes = async (localId?: number | null): Promise<ProductoFrecuente[]> => {
   try {
-    return (await api.get("/cuentas-abiertas/frecuentes")).data.data;
+    return (await api.get("/cuentas-abiertas/frecuentes", { params: localId ? { localId } : {} })).data.data;
   } catch (error) {
     throw falla(error, "No se pudieron cargar los productos más usados");
   }
@@ -85,7 +93,7 @@ export const getCuentaAbierta = async (id: number): Promise<CuentaAbierta> => {
   }
 };
 
-export const abrirCuenta = async (body: { Nombre: string; ClienteId?: number | null }) => {
+export const abrirCuenta = async (body: { Nombre: string; ClienteId?: number | null; LocalId?: number | null }) => {
   try {
     return (await api.post("/cuentas-abiertas", body)).data.data as CuentaAbierta;
   } catch (error) {

@@ -10,6 +10,7 @@
 //      repetido.
 //   F) Deshacer, líneas agrupadas en la tarjeta y el POS, cobrar desde Anotar.
 //   G) historial de cerradas: estado, venta, resumen, buscador, detalle, otro día.
+//   H) administrador sin local: elige el local, ve, abre y anota en ese local.
 // Deja la base como estaba (ventas, caja, stock, cuentas "E2E ...").
 // Uso: node scripts/e2e/cuentas-abiertas.js <dir-api> <dir-salida-capturas>
 // Variables: E2E_BASE_DE_PRUEBA=1 (obligatoria: confirma que la base de
@@ -442,6 +443,50 @@ const q = (sql, p) => new Promise((res, rej) => db.query(sql, p || [], (e, r) =>
     chequear("G: otro día no muestra las de hoy", (await cerrada("E2E Fede").count()) === 0);
     await p.getByRole("tab", { name: "Abiertas" }).click();
     chequear("G: volver a Abiertas muestra la caja", await p.getByLabel("Buscar o abrir cuenta").isVisible());
+
+    // ================= H) Administrador sin local (local "TODOS") =================
+    const adm = (await q("SELECT * FROM usuario WHERE UsuarioIsAdmin = 'S' AND COALESCE(LocalId, 0) = 0 AND UsuarioEstado = 'A' ORDER BY UsuarioId LIMIT 1"))[0];
+    if (!adm) chequear("H: hay un administrador sin local en la base", false);
+    else {
+      const hSalon = await Cuenta.crear({ nombre: "E2E Hugo", localId: 1, usuarioId: adm.UsuarioId });
+      await Cuenta.agregarItem(hSalon, { productoId: 7, cantidad: 1, precio: 8000, usuarioId: adm.UsuarioId });
+      await Cuenta.crear({ nombre: "E2E Gimena", localId: 2, usuarioId: adm.UsuarioId });
+      const userA = { id: adm.UsuarioId, email: adm.UsuarioCorreo, nombre: adm.UsuarioNombre, isAdmin: "S", estado: adm.UsuarioEstado, LocalId: adm.LocalId };
+      const tokenA = jwt.sign({ id: userA.id, email: userA.email, isAdmin: "S", estado: userA.estado, LocalId: userA.LocalId }, process.env.JWT_SECRET, { expiresIn: "1h" });
+      const ctxA = await browser.newContext({ viewport: { width: 1366, height: 900 } });
+      await ctxA.addInitScript(([t, us]) => { localStorage.setItem("token", t); localStorage.setItem("user", us); localStorage.setItem("permisos", "{}"); }, [tokenA, JSON.stringify(userA)]);
+      const pa = await ctxA.newPage();
+      pa.on("pageerror", (e) => errores.push(e.message));
+      await pa.goto(FRONT + "/cuentas-abiertas");
+      await pa.getByRole("heading", { name: "Cuentas abiertas", exact: true }).waitFor();
+      const selLocal = pa.getByLabel("Local de las cuentas");
+      await selLocal.waitFor({ timeout: 10000 }).catch(() => {});
+      chequear("H: el admin sin local ve el selector de local", await selLocal.isVisible());
+      if (await selLocal.isVisible()) {
+        await selLocal.selectOption("1");
+        await pa.getByRole("button", { name: "E2E Hugo", exact: true }).waitFor();
+        chequear("H: en SALON ve las del salón y no las del gimnasio",
+          (await pa.getByRole("button", { name: "E2E Gimena", exact: true }).count()) === 0);
+        await selLocal.selectOption("2");
+        await pa.getByRole("button", { name: "E2E Gimena", exact: true }).waitFor();
+        chequear("H: en GIMNASIO ve las del gimnasio", (await pa.getByRole("button", { name: "E2E Hugo", exact: true }).count()) === 0);
+        await pa.getByLabel("Buscar o abrir cuenta").fill("E2E Hilda");
+        await pa.keyboard.press("Enter");
+        await pa.getByRole("dialog").getByText("Anotar en la cuenta de E2E Hilda").waitFor();
+        await pa.getByRole("dialog").getByText("Más usados").waitFor({ timeout: 10000 }).catch(() => {});
+        chequear("H: Anotar muestra los más usados del local elegido", (await pa.getByRole("dialog").getByText("Más usados").count()) === 1);
+        chequear("H: la cuenta se abre en el local elegido", Number((await cuentaEnBase("E2E Hilda"))?.LocalId) === 2);
+        await pa.getByRole("dialog").getByRole("button", { name: "Listo" }).click();
+        await pa.getByRole("tab", { name: "Cerradas" }).click();
+        await pa.getByText(/No se cerró ninguna cuenta ese día|Cobradas:/).first().waitFor();
+        chequear("H: Cerradas no da error para el admin", (await pa.getByText("Indicá el local").count()) === 0);
+        await pa.reload();
+        await pa.getByLabel("Local de las cuentas").waitFor();
+        chequear("H: recuerda el local elegido", (await pa.getByLabel("Local de las cuentas").inputValue()) === "2");
+      }
+      chequear("H: sin error 'Indicá el local'", (await pa.getByText("Indicá el local").count()) === 0);
+      await ctxA.close();
+    }
     chequear("sin excepciones en la página", errores.length === 0);
     if (errores.length) console.log(errores);
   } catch (e) {
