@@ -5,6 +5,28 @@
 const { restarUnidades, sumarUnidades } = require("../utils/stockOps");
 
 /**
+ * Bloquea hasta el commit la caja y los productos que la operación va a tocar,
+ * en el orden común de todas las operaciones de venta: la caja primero y los
+ * productos por ProductoId. Anular una venta (correccionCaja.anularVentaTx)
+ * bloquea la caja antes de devolver el stock; si confirmar descontaba stock y
+ * recién al final tocaba la caja, las dos se esperaban y Postgres abortaba una
+ * (40P01). Bloquear el producto antes de leer su stock también evita que dos
+ * ventas por unidad lean el mismo stock y una pise el descuento de la otra.
+ */
+async function bloquearCajaYProductos(conn, cajaId, productoIds) {
+  if (cajaId != null) {
+    await conn.query("SELECT CajaId FROM caja WHERE CajaId = ? FOR NO KEY UPDATE", [cajaId]);
+  }
+  const ids = [...new Set(productoIds.map(Number).filter((x) => Number.isInteger(x) && x > 0))];
+  if (ids.length) {
+    await conn.query(
+      "SELECT ProductoId FROM producto WHERE ProductoId = ANY(?::int[]) ORDER BY ProductoId FOR NO KEY UPDATE",
+      [ids]
+    );
+  }
+}
+
+/**
  * Confirma una venta: cabecera + items + descuento de stock + movimientos de
  * caja + crédito. Replica PVentaConfirmarWS de GeneXus.
  *
@@ -31,6 +53,8 @@ async function confirmarVentaTx(conn, p, { aperturaRef = null, sumarCaja = true 
     transferencia,
     Productos,
   } = p;
+
+  await bloquearCajaYProductos(conn, CajaId, Productos.map((x) => x.ProductoId));
 
   // 1. Próximo VentaId, de la secuencia (migración 025). Antes era MAX+1 y,
   // al anular la última venta, la siguiente repetía su número.
@@ -305,6 +329,8 @@ async function restituirStockVentaTx(conn, ventaId, almacenId) {
      FROM ventaproducto WHERE VentaId = ?`,
     [ventaId]
   );
+  // La caja ya la bloqueó quien anula; acá sólo los productos, en orden.
+  await bloquearCajaYProductos(conn, null, vpRows.map((vp) => vp.ProductoId));
   for (const vp of vpRows) {
     const productoId = vp.ProductoId;
     const cantidad = Number(vp.VentaProductoCantidad);
@@ -371,4 +397,4 @@ async function restituirStockVentaTx(conn, ventaId, almacenId) {
   }
 }
 
-module.exports = { confirmarVentaTx, restituirStockVentaTx };
+module.exports = { bloquearCajaYProductos, confirmarVentaTx, restituirStockVentaTx };

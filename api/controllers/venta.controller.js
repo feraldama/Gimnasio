@@ -2,7 +2,7 @@ const Venta = require("../models/venta.model");
 const { sendError } = require("../utils/errors");
 const { obtenerHoraCorte } = require("../utils/diaOperativo");
 const db = require("../config/db");
-const { confirmarVentaTx } = require("../models/ventaTx");
+const { bloquearCajaYProductos, confirmarVentaTx } = require("../models/ventaTx");
 const CuentaAbierta = require("../models/cuentaAbierta.model");
 const { anularVentaTx } = require("../models/correccionCaja.model");
 const { sumarUnidades } = require("../utils/stockOps");
@@ -432,6 +432,8 @@ exports.devolucion = async (req, res) => {
   const conn = await db.promise().getConnection();
   try {
     await conn.beginTransaction();
+    // Caja y productos en el orden común (ver ventaTx.bloquearCajaYProductos).
+    await bloquearCajaYProductos(conn, CajaId, Productos.map((x) => x.ProductoId));
 
     for (const p of Productos) {
       const productoId = p.ProductoId;
