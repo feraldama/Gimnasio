@@ -299,6 +299,25 @@ async function cerrarConVenta(conn, cuentaId, { ventaId, clienteId, credito, usu
   );
 }
 
+/**
+ * Al anular la venta con la que se cobró (o se pasó a crédito) una cuenta, la
+ * cuenta vuelve a quedar abierta con sus líneas, para cobrarla de nuevo. Se
+ * llama dentro de la transacción de la anulación (anularVentaTx). El cliente
+ * "SIN NOMBRE" que puso el cobro se quita; un cliente elegido se mantiene.
+ * Devuelve los ids de las cuentas reabiertas.
+ */
+async function reabrirPorVentaAnulada(conn, ventaId) {
+  const [rows] = await conn.query(
+    `UPDATE cuentaabierta
+        SET CuentaAbiertaEstado = ?, VentaId = NULL, ClienteId = NULLIF(ClienteId, ?),
+            CuentaAbiertaCierre = NULL, CuentaAbiertaUsuarioCierre = NULL
+      WHERE VentaId = ? AND CuentaAbiertaEstado IN (?, ?)
+      RETURNING CuentaAbiertaId`,
+    [ESTADOS.ABIERTA, CLIENTE_SIN_NOMBRE, ventaId, ESTADOS.COBRADA, ESTADOS.CREDITO]
+  );
+  return rows.map((r) => Number(r.CuentaAbiertaId));
+}
+
 module.exports = {
   ESTADOS,
   listar,
@@ -312,5 +331,6 @@ module.exports = {
   frecuentes,
   alcanceDe,
   cerrarConVenta,
+  reabrirPorVentaAnulada,
   bloquearAbierta,
 };

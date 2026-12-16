@@ -88,6 +88,7 @@ describe(
       await q("DELETE FROM productoalmacen WHERE ProductoId IN (SELECT ProductoId FROM producto WHERE ProductoNombre LIKE 'TEST-CTAAB%')");
       await q("DELETE FROM producto WHERE ProductoNombre LIKE 'TEST-CTAAB%'");
       await q("DELETE FROM clientes WHERE ClienteNombre = 'TEST-CTAAB'");
+      await q("DELETE FROM correccioncaja WHERE UsuarioId IN (?, ?, ?)", [cajero.id, admin.id, cajero2.id]);
       await q("DELETE FROM usuario WHERE UsuarioId IN (?, ?, ?)", [cajero.id, admin.id, cajero2.id]);
     }
 
@@ -440,6 +441,48 @@ describe(
       const r2 = await confirmar(id, { usuario: admin, local: 1 });
       assert.equal(r2.status, 201, r2.body.message);
       assert.equal((await estadoDe(id)).CuentaAbiertaEstado, "C");
+    });
+
+    test("S13: anular la venta de una cuenta la reabre para cobrarla de nuevo", async () => {
+      const anular = (ventaId) =>
+        llamar(ventaCtrl.delete, { user: { id: admin.id, isAdmin: "S" }, params: { id: String(ventaId) } });
+      // Cobrada en efectivo.
+      const id = await cuentaConConsumo("TEST-CTAAB Reabrir");
+      const lineas = await lineasVigentes(id);
+      const v = await confirmar(id);
+      assert.equal(v.status, 201, v.body.message);
+      const ventaId = v.body.data.VentaId;
+      const r = await anular(ventaId);
+      assert.equal(r.status, 200, r.body.message);
+      const c = await estadoDe(id);
+      assert.equal(c.CuentaAbiertaEstado, "A");
+      assert.equal(c.VentaId, null);
+      assert.equal(c.CuentaAbiertaCierre, null);
+      assert.equal(c.CuentaAbiertaUsuarioCierre, null);
+      assert.equal(c.ClienteId, null, "el SIN NOMBRE del cobro se quita");
+      assert.deepEqual(await lineasVigentes(id), lineas);
+      // Queda registrado en la corrección de caja.
+      const corr = await q(
+        `SELECT CorreccionCajaDespues AS d FROM correccioncaja
+          WHERE CorreccionCajaEntidad = 'VENTA' AND CorreccionCajaEntidadId = ? AND CorreccionCajaAccion = 'ANULAR'`,
+        [ventaId]
+      );
+      assert.equal(corr.length, 1);
+      const despues = typeof corr[0].d === "string" ? JSON.parse(corr[0].d) : corr[0].d;
+      assert.deepEqual(despues.cuentasReabiertas, [id]);
+      // Se vuelve a cobrar, ahora a crédito, y anular esa también la reabre.
+      const v2 = await confirmar(id, { clienteId: ids.cliente, pagos: { CuentaCliente: 40000 } });
+      assert.equal(v2.status, 201, v2.body.message);
+      assert.equal((await estadoDe(id)).CuentaAbiertaEstado, "R");
+      assert.equal((await anular(v2.body.data.VentaId)).status, 200);
+      assert.equal((await estadoDe(id)).CuentaAbiertaEstado, "A");
+      assert.equal((await estadoDe(id)).ClienteId, ids.cliente, "el cliente elegido se mantiene");
+      // Anular una venta sin cuenta sigue igual y no toca ninguna cuenta.
+      const suelta = await confirmar(undefined);
+      assert.equal(suelta.status, 201, suelta.body.message);
+      const antes = await q("SELECT CuentaAbiertaId, CuentaAbiertaEstado FROM cuentaabierta ORDER BY 1");
+      assert.equal((await anular(suelta.body.data.VentaId)).status, 200);
+      assert.deepEqual(await q("SELECT CuentaAbiertaId, CuentaAbiertaEstado FROM cuentaabierta ORDER BY 1"), antes);
     });
 
     test("S11: productos frecuentes del local (ventas y cuentas de 30 días, sin lo quitado)", async () => {

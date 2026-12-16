@@ -27,6 +27,7 @@ const { normalizeRegistroFecha } = require("../utils/registroFecha");
 const { turnoDeMovimiento, turnoDeApertura } = require("../utils/turnoCaja");
 const { confirmarVentaTx, restituirStockVentaTx } = require("./ventaTx");
 const Suscripcion = require("./suscripcion.model");
+const CuentaAbierta = require("./cuentaAbierta.model");
 const {
   TIPO_GASTO_APERTURA,
   TIPO_GASTO_CIERRE,
@@ -283,6 +284,8 @@ async function anularVentaTx(conn, { ventaId, motivo, usuarioId, autorizar }) {
   await conn.query("DELETE FROM ventacredito WHERE VentaId = ?", [ventaId]);
   await conn.query("DELETE FROM ventaproducto WHERE VentaId = ?", [ventaId]);
   await conn.query("DELETE FROM venta WHERE VentaId = ?", [ventaId]);
+  // Si con esta venta se cobró una cuenta abierta, la cuenta se reabre.
+  const cuentasReabiertas = await CuentaAbierta.reabrirPorVentaAnulada(conn, ventaId);
 
   // Una venta tiene todos sus movimientos de venta en un turno; se registra
   // ése (el primero). Los cobros de crédito posteriores quedan en `antes`.
@@ -301,10 +304,11 @@ async function anularVentaTx(conn, { ventaId, motivo, usuarioId, autorizar }) {
           s + (turnos[i].abierto && esGrupoEfectivo(m.TipoGastoGrupoId) ? -Number(m.RegistroDiarioCajaMonto) : 0),
         0
       ),
+      ...(cuentasReabiertas.length ? { cuentasReabiertas } : {}),
     },
   });
 
-  return { correccionId, turno, movimientos: movs.length };
+  return { correccionId, turno, movimientos: movs.length, cuentasReabiertas };
 }
 
 /**
