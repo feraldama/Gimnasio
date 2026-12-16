@@ -93,6 +93,9 @@ interface Combo {
 }
 
 /** Precio por unidad que usa el POS. */
+/** Resultados de la búsqueda de Anotar que entran sin scroll. */
+const MAX_RESULTADOS = 12;
+
 const precioUnidad = (p: ProductoCatalogo) =>
   Number(p.ProductoPrecioUnitario || p.ProductoPrecioVenta || 0);
 
@@ -162,6 +165,34 @@ export default function CuentasAbiertasPage() {
   }, []);
   const [localElegido, setLocalElegido] = useState(() => Number(localStorage.getItem(CLAVE_LOCAL)) || 0);
   const localId = localPropio || localElegido || null;
+
+  // Catálogo para Anotar: se baja al entrar y se refresca de fondo al abrir
+  // Anotar, así buscar no espera a la red. null = todavía no llegó.
+  const [catalogo, setCatalogo] = useState<ProductoCatalogo[] | null>(null);
+  const [errorCatalogo, setErrorCatalogo] = useState<string | null>(null);
+  const pedidoCatalogo = useRef(0);
+  const cargarCatalogo = useCallback(() => {
+    if (!puedeLeer) return;
+    const n = ++pedidoCatalogo.current;
+    getProductosAll(localId ? { localIdOrZero: localId } : undefined)
+      .then((r: { data: ProductoCatalogo[] }) => {
+        if (n !== pedidoCatalogo.current) return;
+        setCatalogo(r.data || []);
+        setErrorCatalogo(null);
+      })
+      .catch((e: unknown) => {
+        // Con un catálogo anterior se sigue buscando en ese.
+        if (n === pedidoCatalogo.current) setErrorCatalogo(mensaje(e, "No se pudo cargar el catálogo"));
+      });
+  }, [localId, puedeLeer]);
+  useEffect(() => {
+    setCatalogo(null);
+    cargarCatalogo();
+  }, [cargarCatalogo]);
+  const anotandoAbierto = !!anotando;
+  useEffect(() => {
+    if (anotandoAbierto) cargarCatalogo();
+  }, [anotandoAbierto, cargarCatalogo]);
 
   useEffect(() => {
     if (localPropio || !puedeLeer) return;
@@ -499,6 +530,9 @@ export default function CuentasAbiertasPage() {
         <ModalAnotar
           cuenta={cuentas.find((x) => x.CuentaAbiertaId === anotando.CuentaAbiertaId) || anotando}
           localId={localId}
+          catalogo={catalogo}
+          errorCatalogo={errorCatalogo}
+          combos={combos}
           puedeDeshacer={puedeEditar}
           puedeCobrar={puedeCobrar}
           onCobrar={(c, credito) => cobrar(c, credito)}
@@ -875,6 +909,9 @@ function Modal({
 function ModalAnotar({
   cuenta,
   localId,
+  catalogo: catalogoCargado,
+  errorCatalogo,
+  combos,
   puedeDeshacer,
   puedeCobrar,
   onCobrar,
@@ -883,16 +920,17 @@ function ModalAnotar({
 }: {
   cuenta: CuentaAbierta;
   localId: number | null;
+  catalogo: ProductoCatalogo[] | null;
+  errorCatalogo: string | null;
+  combos: Combo[];
   puedeDeshacer: boolean;
   puedeCobrar: boolean;
   onCobrar: (c: CuentaAbierta, credito: boolean) => void;
   onAnotado: (c: CuentaAbierta) => void;
   onClose: () => void;
 }) {
-  const [catalogo, setCatalogo] = useState<ProductoCatalogo[]>([]);
-  const [combos, setCombos] = useState<Combo[]>([]);
+  const catalogo = useMemo(() => catalogoCargado || [], [catalogoCargado]);
   const [frecuentes, setFrecuentes] = useState<ProductoFrecuente[]>([]);
-  const [errorCatalogo, setErrorCatalogo] = useState<string | null>(null);
   const [busqueda, setBusqueda] = useState("");
   const [elegido, setElegido] = useState<ProductoCatalogo | null>(null);
   const [cantidad, setCantidad] = useState("1");
@@ -907,12 +945,6 @@ function ModalAnotar({
   const precioRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    getProductosAll(localId ? { localIdOrZero: localId } : undefined)
-      .then((r: { data: ProductoCatalogo[] }) => setCatalogo(r.data || []))
-      .catch((e: unknown) => setErrorCatalogo(mensaje(e, "No se pudo cargar el catálogo")));
-    getCombos(1, 200)
-      .then((r: { data: Combo[] }) => setCombos(r.data || []))
-      .catch(() => setCombos([]));
     // Sin los botones se sigue anotando por búsqueda: un error no se muestra.
     getProductosFrecuentes(localId)
       .then(setFrecuentes)
@@ -927,10 +959,13 @@ function ModalAnotar({
   // cantidad para el próximo botón de "Más usados".
   const nombres = useMemo(() => catalogo.map((p) => p.ProductoNombre), [catalogo]);
   const { cantidad: cantidadBuscada, termino } = separarCantidad(busqueda, nombres);
-  const sugeridos = useMemo(
-    () => buscarProductos(termino, catalogo, { primero: frecuentes.map((f) => f.ProductoId) }),
+  // Se piden 13 para saber si hay más de los 12 que se muestran.
+  const encontrados = useMemo(
+    () => buscarProductos(termino, catalogo, { max: MAX_RESULTADOS + 1, primero: frecuentes.map((f) => f.ProductoId) }),
     [catalogo, termino, frecuentes],
   );
+  const sugeridos = encontrados.slice(0, MAX_RESULTADOS);
+  const hayMas = encontrados.length > MAX_RESULTADOS;
   // Resultado marcado con las flechas; Enter lo anota.
   const [activo, setActivo] = useState(0);
   useEffect(() => setActivo(0), [termino]);
@@ -946,7 +981,12 @@ function ModalAnotar({
     setTimeout(() => precioRef.current?.focus(), 0);
   };
 
-  const enviar = async (body: { ProductoId: number; Cantidad: number; Precio: number }, texto: string) => {
+  // `escrito`: lo que había en la búsqueda; si falla vuelve a la caja.
+  const enviar = async (
+    body: { ProductoId: number; Cantidad: number; Precio: number },
+    texto: string,
+    escrito = "",
+  ) => {
     setEnviando(true);
     setError(null);
     try {
@@ -961,6 +1001,7 @@ function ModalAnotar({
       setTimeout(() => buscarRef.current?.focus(), 0);
     } catch (e) {
       setError(mensaje(e, "No se pudo anotar"));
+      if (escrito) setBusqueda(escrito);
     } finally {
       setEnviando(false);
     }
@@ -1001,9 +1042,10 @@ function ModalAnotar({
   // pide el monto.
   const anotarProducto = (p: ProductoCatalogo, n: number) => {
     const precioP = precioUnidad(p);
+    const escrito = busqueda;
     setBusqueda("");
     if (precioP > 0 && Number(p.ProductoServicio) !== 1) {
-      enviar({ ProductoId: p.ProductoId, Cantidad: n, Precio: precioP }, `${n} × ${p.ProductoNombre}`);
+      enviar({ ProductoId: p.ProductoId, Cantidad: n, Precio: precioP }, `${n} × ${p.ProductoNombre}`, escrito);
     } else {
       elegir(p, n);
     }
@@ -1071,6 +1113,7 @@ function ModalAnotar({
 
       {!elegido && termino ? (
         sugeridos.length > 0 ? (
+          <>
           <ul id="anotar-resultados" role="listbox" aria-label="Productos encontrados" className="divide-y divide-border rounded-md border border-border">
             {sugeridos.map((p, i) => {
               const conPrecio = precioUnidad(p) > 0 && Number(p.ProductoServicio) !== 1;
@@ -1107,8 +1150,16 @@ function ModalAnotar({
               );
             })}
           </ul>
+          {hayMas && <p className="mt-1 text-xs text-text-muted">Hay más: seguí escribiendo para encontrarlo.</p>}
+          </>
         ) : (
-          catalogo.length > 0 && <p className="text-sm text-text-muted">No hay productos con “{termino}”.</p>
+          <p className="text-sm text-text-muted" role="status">
+            {catalogoCargado === null
+              ? errorCatalogo
+                ? ""
+                : "Cargando productos…"
+              : `No hay productos con “${termino}”.`}
+          </p>
         )
       ) : (
         <>

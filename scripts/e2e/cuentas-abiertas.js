@@ -91,6 +91,10 @@ const q = (sql, p) => new Promise((res, rej) => db.query(sql, p || [], (e, r) =>
     await p.getByRole("heading", { name: "Cuentas abiertas", exact: true }).waitFor();
     await pausa(300);
     chequear("al entrar, la caja tiene el foco", await p.getByLabel("Buscar o abrir cuenta").evaluate((el) => el === document.activeElement));
+    // El catálogo se carga al entrar: abrir Anotar no espera a que se baje de nuevo.
+    await p.waitForLoadState("networkidle");
+    const catalogoLento = async (r) => { await pausa(4000); await r.continue().catch(() => {}); };
+    await p.route("**/productos/all**", catalogoLento);
     await p.getByLabel("Buscar o abrir cuenta").fill("E2E Nino");
     await p.getByText("Enter: abrir la cuenta “E2E Nino”").waitFor();
     await p.getByLabel("Buscar o abrir cuenta").press("Enter");
@@ -104,7 +108,11 @@ const q = (sql, p) => new Promise((res, rej) => db.query(sql, p || [], (e, r) =>
 
     const buscar = modal.getByLabel("Buscar producto");
     await buscar.fill("a");
+    chequear("con el catálogo lento, los resultados salen al instante (catálogo de la página)",
+      await modal.getByRole("listbox", { name: "Productos encontrados" }).waitFor({ timeout: 1500 }).then(() => true, () => false));
+    await p.unroute("**/productos/all**", catalogoLento);
     await modal.getByRole("listbox", { name: "Productos encontrados" }).waitFor();
+    chequear("más de 12 resultados avisa que siga escribiendo", await modal.getByText("Hay más: seguí escribiendo").isVisible());
     chequear("los resultados no flotan: se ven sin scroll y tapan los más usados",
       (await modal.getByText("Más usados").count()) === 0);
     await buscar.press("ArrowDown");
@@ -113,6 +121,16 @@ const q = (sql, p) => new Promise((res, rej) => db.query(sql, p || [], (e, r) =>
       (await modal.getByRole("option").nth(1).getAttribute("aria-selected")) === "true");
     await buscar.press("Escape");
     chequear("Escape borra la búsqueda sin cerrar", (await buscar.inputValue()) === "" && (await modal.isVisible()));
+    const anotarFalla = (r) => (r.request().method() === "POST"
+      ? r.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ message: "Falla de prueba" }) })
+      : r.continue());
+    await p.route("**/cuentas-abiertas/*/items", anotarFalla);
+    await buscar.fill("2 grip");
+    await pausa(300);
+    await buscar.press("Enter");
+    await modal.getByRole("alert").waitFor();
+    chequear("si anotar falla, lo escrito vuelve a la caja", (await buscar.inputValue()) === "2 grip");
+    await p.unroute("**/cuentas-abiertas/*/items", anotarFalla);
     await buscar.fill("grip");
     await pausa(300);
     await modal.getByRole("option", { name: /GRIP X UNID/ }).getByRole("button", { name: "Otro precio" }).click();
