@@ -11,7 +11,7 @@ describe(
   "cuentas abiertas",
   { skip: HABILITADO ? false : "definir RUN_DB_TESTS=1 para correr con base" },
   () => {
-    let db, ctrl;
+    let db, ctrl, ventaCtrl;
     // Cajero del local 1 (no admin) y admin sin local.
     const cajero = { id: "test-ctaab-cajero", isAdmin: "N", local: 1 };
     const admin = { id: "test-ctaab-admin", isAdmin: "S", local: 0 };
@@ -44,6 +44,7 @@ describe(
     before(async () => {
       db = require("../../config/db");
       ctrl = require("../../controllers/cuentaAbierta.controller");
+      ventaCtrl = require("../../controllers/venta.controller");
       await limpiar();
       for (const u of [cajero, admin]) {
         await q(
@@ -55,13 +56,14 @@ describe(
       }
       ids.producto = (
         await q(
-          `INSERT INTO producto (ProductoNombre, ProductoPrecioVenta, ProductoServicio)
-           VALUES ('TEST-CTAAB GRIP', 20000, 0)`
+          `INSERT INTO producto (ProductoNombre, ProductoPrecioVenta, ProductoServicio, ProductoCantidadCaja)
+           VALUES ('TEST-CTAAB GRIP', 20000, 0, 1)`
         )
       ).insertId;
       ids.cliente = (
         await q(`INSERT INTO clientes (ClienteRUC, ClienteNombre, ClienteTipo) VALUES ('', 'TEST-CTAAB', 'MI')`)
       ).insertId;
+      ids.caja = (await q(`INSERT INTO caja (CajaDescripcion, CajaMonto) VALUES ('TEST-CTAAB', 0)`)).insertId;
     });
 
     async function limpiar() {
@@ -70,6 +72,16 @@ describe(
            (SELECT CuentaAbiertaId FROM cuentaabierta WHERE CuentaAbiertaNombre LIKE 'TEST-CTAAB%')`
       );
       await q("DELETE FROM cuentaabierta WHERE CuentaAbiertaNombre LIKE 'TEST-CTAAB%'");
+      // Ventas que hizo el cajero de prueba al cobrar, con su crédito y caja.
+      const ventas = `SELECT VentaId FROM venta WHERE VentaUsuario = '${cajero.id}'`;
+      await q(`DELETE FROM ventacreditopago WHERE VentaCreditoId IN
+                 (SELECT VentaCreditoId FROM ventacredito WHERE VentaId IN (${ventas}))`);
+      await q(`DELETE FROM ventacredito WHERE VentaId IN (${ventas})`);
+      await q(`DELETE FROM ventaproducto WHERE VentaId IN (${ventas})`);
+      await q(`DELETE FROM venta WHERE VentaId IN (${ventas})`);
+      await q("DELETE FROM registrodiariocaja WHERE CajaId IN (SELECT CajaId FROM caja WHERE CajaDescripcion = 'TEST-CTAAB')");
+      await q("DELETE FROM caja WHERE CajaDescripcion = 'TEST-CTAAB'");
+      await q("DELETE FROM productoalmacen WHERE ProductoId IN (SELECT ProductoId FROM producto WHERE ProductoNombre LIKE 'TEST-CTAAB%')");
       await q("DELETE FROM producto WHERE ProductoNombre LIKE 'TEST-CTAAB%'");
       await q("DELETE FROM clientes WHERE ClienteNombre = 'TEST-CTAAB'");
       await q("DELETE FROM usuario WHERE UsuarioId IN (?, ?)", [cajero.id, admin.id]);
@@ -224,6 +236,109 @@ describe(
       assert.ok(!abiertas.some((x) => x.CuentaAbiertaId === id));
       const anuladas = (await llamar(ctrl.listar, req(cajero, { query: { estado: "X" } }))).body.data;
       assert.ok(anuladas.some((x) => x.CuentaAbiertaId === id));
+    });
+
+    // ---- Cobro por el POS (/venta/confirmar con CuentaAbiertaId) ----
+
+    // Cuenta del local 1 con 2 × 20.000 anotados.
+    const cuentaConConsumo = async (nombre) => {
+      const id = (await abrir(cajero, { Nombre: nombre })).body.data.CuentaAbiertaId;
+      await anotar(cajero, id, { ProductoId: ids.producto, Cantidad: 2 });
+      return id;
+    };
+    // Lo que manda el POS: los productos de la cuenta y el pago.
+    const confirmar = (cuentaId, { clienteId = 1, pagos = { Efectivo: 40000 }, local = 1 } = {}) =>
+      llamar(ventaCtrl.confirmar, {
+        user: { id: cajero.id, isAdmin: "N" },
+        body: {
+          AlmacenOrigenId: local,
+          ClienteId: clienteId,
+          CajaId: ids.caja,
+          UsuarioId: cajero.id,
+          VentaPagoTipo: "E",
+          Pagos: pagos,
+          Productos: [
+            { ProductoId: ids.producto, VentaProductoCantidad: 2, ProductoUnidad: "U", VentaProductoPrecioTotal: 40000 },
+          ],
+          ...(cuentaId === undefined ? {} : { CuentaAbiertaId: cuentaId }),
+        },
+      });
+    const ventasDeLaCaja = async () =>
+      Number((await q("SELECT COUNT(*)::int AS n FROM venta v WHERE v.VentaUsuario = ?", [cajero.id]))[0].n);
+    const estadoDe = async (id) =>
+      (await q("SELECT * FROM cuentaabierta WHERE CuentaAbiertaId = ?", [id]))[0];
+
+    test("S4: cobrar cierra la cuenta con la venta, en la misma operación", async () => {
+      const id = await cuentaConConsumo("TEST-CTAAB Cobro");
+      const r = await confirmar(id);
+      assert.equal(r.status, 201);
+      const ventaId = r.body.data.VentaId;
+      assert.equal(r.body.data.VentaTipo, "CO");
+      assert.equal(r.body.data.Total, 40000);
+      const c = await estadoDe(id);
+      assert.equal(c.CuentaAbiertaEstado, "C");
+      assert.equal(c.VentaId, ventaId);
+      assert.equal(c.ClienteId, 1);
+      assert.equal(c.CuentaAbiertaUsuarioCierre, cajero.id);
+      assert.ok(c.CuentaAbiertaCierre);
+      const v = await q("SELECT Total, VentaEntrega FROM venta WHERE VentaId = ?", [ventaId]);
+      assert.equal(Number(v[0].Total), 40000);
+    });
+
+    test("S4: una cuenta no se cobra dos veces (ni a la vez)", async () => {
+      const id = await cuentaConConsumo("TEST-CTAAB Doble");
+      const antes = await ventasDeLaCaja();
+      const [a, b] = await Promise.all([confirmar(id), confirmar(id)]);
+      assert.deepEqual([a.status, b.status].sort(), [201, 409]);
+      assert.equal(await ventasDeLaCaja(), antes + 1);
+      const otraVez = await confirmar(id);
+      assert.equal(otraVez.status, 409);
+      assert.equal(await ventasDeLaCaja(), antes + 1);
+    });
+
+    test("S4: cuenta de otro local, anulada o inexistente: no se crea la venta", async () => {
+      const id = await cuentaConConsumo("TEST-CTAAB OtroLocal");
+      const antes = await ventasDeLaCaja();
+      const otro = await confirmar(id, { local: 2 });
+      assert.equal(otro.status, 400);
+      assert.equal(otro.body.message, "La cuenta es de otro local");
+      assert.equal((await estadoDe(id)).CuentaAbiertaEstado, "A");
+
+      await llamar(ctrl.anular, req(cajero, { params: { id }, body: { Motivo: "error de carga" } }));
+      assert.equal((await confirmar(id)).status, 409);
+      assert.equal((await confirmar(2147483000)).status, 404);
+      assert.equal((await confirmar("abc")).status, 400);
+      assert.equal(await ventasDeLaCaja(), antes);
+    });
+
+    test("S5: pasar a su cuenta exige cliente registrado y deja el crédito", async () => {
+      const id = await cuentaConConsumo("TEST-CTAAB Credito");
+      const antes = await ventasDeLaCaja();
+      const sinNombre = await confirmar(id, { clienteId: 1, pagos: { CuentaCliente: 40000 } });
+      assert.equal(sinNombre.status, 400);
+      assert.match(sinNombre.body.message, /no puede ser SIN NOMBRE/);
+      assert.equal((await estadoDe(id)).CuentaAbiertaEstado, "A");
+      assert.equal(await ventasDeLaCaja(), antes);
+
+      const r = await confirmar(id, { clienteId: ids.cliente, pagos: { CuentaCliente: 40000 } });
+      assert.equal(r.status, 201);
+      assert.equal(r.body.data.VentaTipo, "CR");
+      const c = await estadoDe(id);
+      assert.equal(c.CuentaAbiertaEstado, "R");
+      assert.equal(c.ClienteId, ids.cliente);
+      assert.equal(c.VentaId, r.body.data.VentaId);
+      const cred = await q("SELECT COUNT(*)::int AS n FROM ventacredito WHERE VentaId = ?", [r.body.data.VentaId]);
+      assert.equal(cred[0].n, 1);
+    });
+
+    test("venta sin CuentaAbiertaId: igual que antes", async () => {
+      const antes = await ventasDeLaCaja();
+      const r = await confirmar(undefined);
+      assert.equal(r.status, 201);
+      assert.equal(r.body.data.VentaTipo, "CO");
+      assert.equal(await ventasDeLaCaja(), antes + 1);
+      const ligadas = await q("SELECT COUNT(*)::int AS n FROM cuentaabierta WHERE VentaId = ?", [r.body.data.VentaId]);
+      assert.equal(ligadas[0].n, 0);
     });
 
     test("cuenta inexistente: 404", async () => {

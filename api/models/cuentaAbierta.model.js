@@ -186,12 +186,13 @@ async function anular(cuentaId, { motivo, usuarioId }) {
 }
 
 /**
- * Cierra la cuenta con la venta que la cobró. Va dentro de la transacción de
- * /venta/confirmar (la abre y la confirma quien llama).
- *   credito  la venta fue (en parte) a cuenta del cliente → estado R; exige
- *            un cliente registrado para poder reclamarle la deuda.
+ * Primer paso del cobro, dentro de la transacción de /venta/confirmar y ANTES
+ * de crear la venta: bloquea la cuenta (un segundo cobro simultáneo espera y
+ * después la encuentra cerrada) y valida que se pueda cobrar así.
+ *   credito  la venta va (en parte) a cuenta del cliente; exige un cliente
+ *            registrado para poder reclamarle la deuda.
  */
-async function cerrarConVenta(conn, cuentaId, { ventaId, clienteId, localId, credito, usuarioId }) {
+async function prepararCobro(conn, cuentaId, { clienteId, localId, credito }) {
   const c = await bloquearAbierta(conn, cuentaId);
   if (Number(c.LocalId) !== Number(localId)) {
     throw fallo(400, "La cuenta es de otro local");
@@ -202,6 +203,14 @@ async function cerrarConVenta(conn, cuentaId, { ventaId, clienteId, localId, cre
       "Para pasar la cuenta a crédito elegí o registrá al cliente (no puede ser SIN NOMBRE)"
     );
   }
+  return c;
+}
+
+/**
+ * Segundo paso: con la venta ya creada en la misma transacción, la cuenta
+ * queda cobrada (C) o pasada a crédito (R) y apunta a la venta.
+ */
+async function cerrarConVenta(conn, cuentaId, { ventaId, clienteId, credito, usuarioId }) {
   await conn.query(
     `UPDATE cuentaabierta
         SET CuentaAbiertaEstado = ?, VentaId = ?, ClienteId = ?,
@@ -220,6 +229,7 @@ module.exports = {
   agregarItem,
   quitarItem,
   anular,
+  prepararCobro,
   cerrarConVenta,
   bloquearAbierta,
 };

@@ -3,6 +3,7 @@ const { sendError } = require("../utils/errors");
 const { obtenerHoraCorte } = require("../utils/diaOperativo");
 const db = require("../config/db");
 const { confirmarVentaTx } = require("../models/ventaTx");
+const CuentaAbierta = require("../models/cuentaAbierta.model");
 const { anularVentaTx } = require("../models/correccionCaja.model");
 const { sumarUnidades } = require("../utils/stockOps");
 
@@ -251,6 +252,12 @@ exports.getDeudasPendientesPorCliente = async (req, res) => {
 // (general y por almacén) + movimientos de caja + actualización del monto de
 // caja + ventacredito/ventacreditopago si hubo cobro a cuenta corriente.
 // Replica PVentaConfirmarWS de GeneXus.
+//
+// CuentaAbiertaId (opcional): la venta cobra una cuenta abierta (el
+// "cuaderno" de torneos). La cuenta se bloquea y valida antes de crear la
+// venta y se cierra con ella en esta misma transacción: si algo falla no
+// queda ni venta ni cuenta cerrada, y un segundo cobro de la misma cuenta
+// espera al primero y después la encuentra cerrada.
 exports.confirmar = async (req, res) => {
   const {
     VentaFecha: fechaIn,
@@ -264,6 +271,7 @@ exports.confirmar = async (req, res) => {
     VentaPagoTipo,
     Pagos = {},
     Productos = [],
+    CuentaAbiertaId,
   } = req.body || {};
 
   // Todos los montos de pago caen en columnas BIGINT (Total, VentaEntrega,
@@ -283,6 +291,13 @@ exports.confirmar = async (req, res) => {
       .status(400)
       .json({ message: "Faltan AlmacenOrigenId, ClienteId, CajaId o UsuarioId" });
   }
+  let cuentaAbiertaId = null;
+  if (CuentaAbiertaId !== undefined && CuentaAbiertaId !== null && CuentaAbiertaId !== "") {
+    cuentaAbiertaId = Number(CuentaAbiertaId);
+    if (!Number.isInteger(cuentaAbiertaId) || cuentaAbiertaId <= 0) {
+      return res.status(400).json({ message: "Cuenta abierta inválida" });
+    }
+  }
 
   let ventaFecha;
   try {
@@ -295,6 +310,14 @@ exports.confirmar = async (req, res) => {
   const conn = await db.promise().getConnection();
   try {
     await conn.beginTransaction();
+
+    if (cuentaAbiertaId) {
+      await CuentaAbierta.prepararCobro(conn, cuentaAbiertaId, {
+        clienteId: ClienteId,
+        localId: AlmacenOrigenId,
+        credito: cuentaCliente > 0,
+      });
+    }
 
     const r = await confirmarVentaTx(conn, {
       ventaFecha,
@@ -318,6 +341,15 @@ exports.confirmar = async (req, res) => {
     const total = r.Total;
     const ventaEntrega = r.VentaEntrega;
 
+    if (cuentaAbiertaId) {
+      await CuentaAbierta.cerrarConVenta(conn, cuentaAbiertaId, {
+        ventaId: ultorden,
+        clienteId: ClienteId,
+        credito: cuentaCliente > 0,
+        usuarioId: UsuarioId,
+      });
+    }
+
     await conn.commit();
     return res.status(201).json({
       success: true,
@@ -336,7 +368,8 @@ exports.confirmar = async (req, res) => {
       console.error("Rollback falló:", rbErr);
     }
     console.error("Error confirmando venta:", err);
-    return res.status(400).json({
+    // Rechazos de la cuenta abierta: 404 (no existe) o 409 (ya cobrada).
+    return res.status(err && err.status ? err.status : 400).json({
       success: false,
       message: err && err.message ? err.message : "Error confirmando venta",
     });
