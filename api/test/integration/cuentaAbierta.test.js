@@ -499,9 +499,11 @@ describe(
       // Anular una venta sin cuenta sigue igual y no toca ninguna cuenta.
       const suelta = await confirmar(undefined);
       assert.equal(suelta.status, 201, suelta.body.message);
-      const antes = await q("SELECT CuentaAbiertaId, CuentaAbiertaEstado FROM cuentaabierta ORDER BY 1");
+      const dePrueba = () =>
+        q("SELECT CuentaAbiertaId, CuentaAbiertaEstado FROM cuentaabierta WHERE CuentaAbiertaNombre LIKE 'TEST-CTAAB%' ORDER BY 1");
+      const antes = await dePrueba();
       assert.equal((await anular(suelta.body.data.VentaId)).status, 200);
-      assert.deepEqual(await q("SELECT CuentaAbiertaId, CuentaAbiertaEstado FROM cuentaabierta ORDER BY 1"), antes);
+      assert.deepEqual(await dePrueba(), antes);
     });
 
     test("S13: anular desde Correcciones también la reabre; sin cuenta, la respuesta no cambia", async () => {
@@ -529,8 +531,8 @@ describe(
       const frec = (
         await q(
           `INSERT INTO producto (ProductoNombre, ProductoPrecioVenta, ProductoPrecioUnitario,
-              ProductoServicio, ProductoCantidadCaja)
-           VALUES ('TEST-CTAAB FREC', 9000, 9000, 0, 1)`
+              ProductoServicio, ProductoCantidadCaja, LocalId)
+           VALUES ('TEST-CTAAB FREC', 9000, 9000, 0, 1, 0)`
         )
       ).insertId;
       const cuentaEn = async (local, nombre) =>
@@ -555,23 +557,26 @@ describe(
       await lineas(c1, 2, { anulado: "S" });
       await lineas(c1, 1, { diasAtras: 40 });
 
-      const r2 = await llamar(ctrl.frecuentes, req(cajero2));
-      assert.equal(r2.status, 200);
-      assert.ok(r2.body.data.length <= 8);
-      assert.equal(r2.body.data[0].ProductoId, frec);
-      assert.equal(r2.body.data[0].ProductoNombre, "TEST-CTAAB FREC");
-      assert.equal(Number(r2.body.data[0].ProductoPrecioUnitario), 9000);
-      assert.equal(Number(r2.body.data[0].Veces), 100);
-
-      const todos = await Cuenta.frecuentes({ localId: 1, limite: 1000 });
-      assert.equal(Number(todos.find((p) => p.ProductoId === frec).Veces), 3);
-      const veces = todos.map((p) => Number(p.Veces));
+      // Conteos exactos (sin depender de las ventas reales que tenga la base).
+      const local2 = await Cuenta.frecuentes({ localId: 2, limite: 100000 });
+      const f2 = local2.find((p) => p.ProductoId === frec);
+      assert.equal(Number(f2.Veces), 100);
+      assert.equal(f2.ProductoNombre, "TEST-CTAAB FREC");
+      assert.equal(Number(f2.ProductoPrecioUnitario), 9000);
+      const local1 = await Cuenta.frecuentes({ localId: 1, limite: 100000 });
+      assert.equal(Number(local1.find((p) => p.ProductoId === frec).Veces), 3);
+      const veces = local1.map((p) => Number(p.Veces));
       assert.deepEqual(veces, [...veces].sort((a, b) => b - a));
 
-      // El cajero del local 1 no ve el ranking del local 2 aunque lo pida.
+      // La API devuelve los 8 primeros del local del usuario.
+      const ids8 = (lista) => lista.slice(0, 8).map((p) => p.ProductoId);
+      const r2 = await llamar(ctrl.frecuentes, req(cajero2));
+      assert.equal(r2.status, 200);
+      assert.deepEqual(r2.body.data.map((p) => p.ProductoId), ids8(local2));
+      // El cajero del local 1 recibe los de su local aunque pida el 2.
       const r1 = await llamar(ctrl.frecuentes, req(cajero, { query: { localId: 2 } }));
       assert.equal(r1.status, 200);
-      assert.ok(!r1.body.data.some((p) => p.ProductoId === frec && Number(p.Veces) === 100));
+      assert.deepEqual(r1.body.data.map((p) => p.ProductoId), ids8(local1));
     });
 
     test("cuenta inexistente: 404", async () => {

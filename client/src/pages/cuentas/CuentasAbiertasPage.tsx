@@ -151,7 +151,8 @@ export default function CuentasAbiertasPage() {
     if (repetidas.length > 0) {
       const r = await Swal.fire({
         icon: "question",
-        title: `Ya hay una cuenta "${repetidas[0].CuentaAbiertaNombre}"`,
+        // titleText: el nombre lo escribió un usuario; no se interpreta como HTML.
+        titleText: `Ya hay una cuenta "${repetidas[0].CuentaAbiertaNombre}"`,
         text: "¿Es otra persona? Para no confundirlas, conviene agregar algo al nombre (ej.: Nino pádel).",
         showCancelButton: true,
         confirmButtonText: "Abrir otra igual",

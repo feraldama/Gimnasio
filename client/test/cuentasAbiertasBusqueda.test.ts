@@ -60,9 +60,22 @@ test("decidirCuenta: una sola coincidencia (también por cliente) es esa", () =>
   assert.equal(decidirCuenta("padel", cuentas).tipo, "existente");
 });
 
+test("decidirCuenta: un nombre nuevo que está dentro de otro no entra a esa cuenta", () => {
+  const abiertas = [
+    { CuentaAbiertaId: 7, CuentaAbiertaNombre: "Mariana", cliente_nombre: null },
+    { CuentaAbiertaId: 8, CuentaAbiertaNombre: "Pepe", cliente_nombre: "LUCIANA GOMEZ" },
+  ];
+  assert.deepEqual(decidirCuenta("Ana", abiertas), { tipo: "nueva", nombre: "Ana" });
+  assert.deepEqual(decidirCuenta("ciana", abiertas), { tipo: "nueva", nombre: "ciana" });
+  // El principio de una palabra sí: "mari" es Mariana, "gom" el cliente de Pepe.
+  assert.equal(decidirCuenta("mari", abiertas).tipo === "existente" && 7, 7);
+  const g = decidirCuenta("gom", abiertas);
+  assert.equal(g.tipo === "existente" && g.cuenta.CuentaAbiertaId, 8);
+});
+
 test("decidirCuenta: sin coincidencias propone abrirla; varias o nombre repetido, elegir", () => {
   assert.deepEqual(decidirCuenta("  Oscar ", cuentas), { tipo: "nueva", nombre: "Oscar" });
   assert.deepEqual(decidirCuenta("tito", cuentas), { tipo: "varias", cantidad: 2 });
-  assert.deepEqual(decidirCuenta("i", cuentas), { tipo: "varias", cantidad: 5 });
+  assert.deepEqual(decidirCuenta("ni", cuentas), { tipo: "varias", cantidad: 2 });
   assert.deepEqual(decidirCuenta("   ", cuentas), { tipo: "vacia" });
 });

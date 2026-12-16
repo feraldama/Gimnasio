@@ -11,7 +11,9 @@ script. Al terminar deja la base como estaba: borra sus ventas, movimientos de
 caja y cuentas `E2E ...`, y restituye el stock y el monto de la caja.
 
 **Correrlo sólo contra una copia local de producción, nunca contra la base de
-producción.**
+producción.** Como las dos bases se llaman igual, el script no arranca si no
+se le pasa `E2E_BASE_DE_PRUEBA=1` y si el `DB_HOST` de `api/.env` no es local
+(`localhost`, `127.0.0.1` o `::1`).
 
 1. Base: la de `api/.env` tiene que ser una copia de producción (necesita el
    usuario `vendedor`, la caja 3 y los productos 1 CANCHA, 7 MUNICH ORIGINAL 3/4
@@ -29,7 +31,7 @@ producción.**
    y apuntar `NODE_PATH` a su `node_modules`:
 
    ```bash
-   NODE_PATH=/ruta/a/node_modules node scripts/e2e/cuentas-abiertas.js api /ruta/capturas
+   E2E_BASE_DE_PRUEBA=1 NODE_PATH=/ruta/a/node_modules node scripts/e2e/cuentas-abiertas.js api /ruta/capturas
    ```
 
    Variables opcionales: `E2E_FRONT` (default `http://localhost:3006`) y

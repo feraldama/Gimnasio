@@ -15,6 +15,12 @@ export function coincide(busqueda: string, texto: string): boolean {
   return palabras(busqueda).every((p) => t.includes(p));
 }
 
+/** Cada palabra buscada es el principio de alguna palabra del texto. */
+export function coincideInicio(busqueda: string, texto: string): boolean {
+  const ps = palabras(texto);
+  return palabras(busqueda).every((b) => ps.some((p) => p.startsWith(b)));
+}
+
 // 1 a 99, con "x" o "*" opcional: "3 agua", "3x agua", "agua x3", "agua 3".
 const ADELANTE = /^([1-9]\d?)\s*[x×*]?\s+(.+)$|^([1-9]\d?)\s*[x×*]\s*(.+)$/i;
 const ATRAS = /^(.+?)\s+[x×*]?\s*([1-9]\d?)$|^(.+?)\s*[x×*]\s*([1-9]\d?)$/i;
@@ -67,8 +73,10 @@ export type DecisionCuenta<T> =
 
 /**
  * Qué hace Enter en la caja única: el nombre exacto gana; si no, una sola
- * coincidencia es esa cuenta; sin coincidencias, abrir una nueva con ese
- * nombre; si hay varias, que el cajero elija la tarjeta.
+ * cuenta cuyo nombre o cliente tiene palabras que empiezan con lo escrito
+ * ("mari" → Mariana); sin coincidencias, abrir una nueva con ese nombre; si
+ * hay varias, que el cajero elija la tarjeta. Un nombre nuevo que está dentro
+ * de otro ("Ana" con Mariana abierta) abre una cuenta nueva, no entra a esa.
  */
 export function decidirCuenta<T extends CuentaBuscable>(texto: string, cuentas: T[]): DecisionCuenta<T> {
   const nombre = texto.trim().replace(/\s+/g, " ");
@@ -76,7 +84,9 @@ export function decidirCuenta<T extends CuentaBuscable>(texto: string, cuentas: 
   const exactas = cuentas.filter((c) => normalizar(c.CuentaAbiertaNombre.trim()) === normalizar(nombre));
   if (exactas.length === 1) return { tipo: "existente", cuenta: exactas[0] };
   if (exactas.length > 1) return { tipo: "varias", cantidad: exactas.length };
-  const parecidas = filtrarCuentas(nombre, cuentas);
+  const parecidas = cuentas.filter((c) =>
+    coincideInicio(nombre, `${c.CuentaAbiertaNombre} ${c.cliente_nombre || ""}`),
+  );
   if (parecidas.length === 1) return { tipo: "existente", cuenta: parecidas[0] };
   if (parecidas.length === 0) return { tipo: "nueva", nombre };
   return { tipo: "varias", cantidad: parecidas.length };

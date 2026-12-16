@@ -11,14 +11,24 @@
 //   F) Deshacer, líneas agrupadas en la tarjeta y el POS, cobrar desde Anotar.
 // Deja la base como estaba (ventas, caja, stock, cuentas "E2E ...").
 // Uso: node scripts/e2e/cuentas-abiertas.js <dir-api> <dir-salida-capturas>
-// Variables: E2E_FRONT (default http://localhost:3006), E2E_CHROMIUM (ruta a un
-// Chromium; sin ella usa el de Playwright).
+// Variables: E2E_BASE_DE_PRUEBA=1 (obligatoria: confirma que la base de
+// api/.env es una copia de prueba; además DB_HOST tiene que ser local),
+// E2E_FRONT (default http://localhost:3006), E2E_CHROMIUM (ruta a un Chromium;
+// sin ella usa el de Playwright).
 const path = require("path");
 const fs = require("fs");
 const API_DIR = path.resolve(process.argv[2] || "api");
 const OUT = path.resolve(process.argv[3] || path.join(require("os").tmpdir(), "e2e-cuentas-abiertas"));
 const req = (m) => require(path.join(API_DIR, "node_modules", m));
 req("dotenv").config({ path: path.join(API_DIR, ".env") });
+// El script escribe y después borra ventas y movimientos de caja: nunca contra
+// producción. La base local y la de producción se llaman igual, así que se pide
+// confirmarlo a mano y que el servidor de base sea esta máquina.
+const HOST_DB = process.env.DB_HOST || "localhost";
+if (process.env.E2E_BASE_DE_PRUEBA !== "1" || !["localhost", "127.0.0.1", "::1"].includes(HOST_DB)) {
+  console.error(`No se corre: hace falta E2E_BASE_DE_PRUEBA=1 y una base local (DB_HOST=${HOST_DB}). Ver scripts/e2e/README.md.`);
+  process.exit(2);
+}
 const jwt = req("jsonwebtoken");
 const { chromium } = require("playwright");
 const db = require(path.join(API_DIR, "config/db"));
@@ -42,34 +52,36 @@ const q = (sql, p) => new Promise((res, rej) => db.query(sql, p || [], (e, r) =>
   const prods = await q("SELECT ProductoId, ProductoStock, ProductoStockUnitario FROM producto WHERE ProductoId IN (1, 7, 78)");
   const almacen = await q("SELECT ProductoId, AlmacenId, ProductoAlmacenStock, ProductoAlmacenStockUnitario FROM productoalmacen WHERE ProductoId IN (1, 7, 78)");
 
-  await Registro.aperturaCierreTransaccional({ esApertura: true, cajaId: CAJA, monto: 0, usuarioId: USUARIO, cajaDescripcion: "CAJA VENDEDOR" });
-
-  const u = (await q("SELECT * FROM usuario WHERE UsuarioId = ?", [USUARIO]))[0];
-  const user = { id: u.UsuarioId, email: u.UsuarioCorreo, nombre: u.UsuarioNombre, isAdmin: u.UsuarioIsAdmin, estado: u.UsuarioEstado, LocalId: u.LocalId };
-  const permisos = {};
-  for (const m of await q(
-    `SELECT pm.MenuId, MAX(pm.puedeCrear) c, MAX(pm.puedeEditar) e, MAX(pm.puedeEliminar) d, MAX(pm.puedeLeer) l
-       FROM perfilmenu pm JOIN usuarioperfil up ON up.PerfilId = pm.PerfilId
-      WHERE up.UsuarioId = ? GROUP BY pm.MenuId`, [USUARIO]))
-    permisos[m.MenuId] = { crear: !!Number(m.c), editar: !!Number(m.e), eliminar: !!Number(m.d), leer: !!Number(m.l) };
-  chequear("el perfil VENDEDOR tiene CUENTASABIERTAS", permisos.CUENTASABIERTAS?.leer && permisos.CUENTASABIERTAS?.eliminar);
-  const token = jwt.sign({ id: user.id, email: user.email, isAdmin: user.isAdmin, estado: user.estado, LocalId: user.LocalId }, process.env.JWT_SECRET, { expiresIn: "1h" });
-
-  const browser = await chromium.launch({
-    ...(process.env.E2E_CHROMIUM ? { executablePath: process.env.E2E_CHROMIUM } : {}),
-  });
-  const ctx = await browser.newContext({ viewport: { width: 1366, height: 900 } });
-  await ctx.addInitScript(([t, us, p]) => {
-    localStorage.setItem("token", t); localStorage.setItem("user", us); localStorage.setItem("permisos", p);
-  }, [token, JSON.stringify(user), JSON.stringify(permisos)]);
-  const p = await ctx.newPage();
-  const errores = [];
-  p.on("pageerror", (e) => errores.push(e.message));
-  const shot = (n) => p.screenshot({ path: path.join(OUT, n), fullPage: true });
-  const tarjeta = (nombre) => p.locator("div.rounded-lg.border", { has: p.getByRole("button", { name: nombre, exact: true }) });
-  const cuentaEnBase = async (nombre) => (await q("SELECT * FROM cuentaabierta WHERE CuentaAbiertaNombre = ?", [nombre]))[0];
-
+  let browser = null;
+  let shot = async () => {};
   try {
+    await Registro.aperturaCierreTransaccional({ esApertura: true, cajaId: CAJA, monto: 0, usuarioId: USUARIO, cajaDescripcion: "CAJA VENDEDOR" });
+
+    const u = (await q("SELECT * FROM usuario WHERE UsuarioId = ?", [USUARIO]))[0];
+    const user = { id: u.UsuarioId, email: u.UsuarioCorreo, nombre: u.UsuarioNombre, isAdmin: u.UsuarioIsAdmin, estado: u.UsuarioEstado, LocalId: u.LocalId };
+    const permisos = {};
+    for (const m of await q(
+      `SELECT pm.MenuId, MAX(pm.puedeCrear) c, MAX(pm.puedeEditar) e, MAX(pm.puedeEliminar) d, MAX(pm.puedeLeer) l
+         FROM perfilmenu pm JOIN usuarioperfil up ON up.PerfilId = pm.PerfilId
+        WHERE up.UsuarioId = ? GROUP BY pm.MenuId`, [USUARIO]))
+      permisos[m.MenuId] = { crear: !!Number(m.c), editar: !!Number(m.e), eliminar: !!Number(m.d), leer: !!Number(m.l) };
+    chequear("el perfil VENDEDOR tiene CUENTASABIERTAS", permisos.CUENTASABIERTAS?.leer && permisos.CUENTASABIERTAS?.eliminar);
+    const token = jwt.sign({ id: user.id, email: user.email, isAdmin: user.isAdmin, estado: user.estado, LocalId: user.LocalId }, process.env.JWT_SECRET, { expiresIn: "1h" });
+
+    browser = await chromium.launch({
+      ...(process.env.E2E_CHROMIUM ? { executablePath: process.env.E2E_CHROMIUM } : {}),
+    });
+    const ctx = await browser.newContext({ viewport: { width: 1366, height: 900 } });
+    await ctx.addInitScript(([t, us, p]) => {
+      localStorage.setItem("token", t); localStorage.setItem("user", us); localStorage.setItem("permisos", p);
+    }, [token, JSON.stringify(user), JSON.stringify(permisos)]);
+    const p = await ctx.newPage();
+    const errores = [];
+    p.on("pageerror", (e) => errores.push(e.message));
+    shot = (n) => p.screenshot({ path: path.join(OUT, n), fullPage: true });
+    const tarjeta = (nombre) => p.locator("div.rounded-lg.border", { has: p.getByRole("button", { name: nombre, exact: true }) });
+    const cuentaEnBase = async (nombre) => (await q("SELECT * FROM cuentaabierta WHERE CuentaAbiertaNombre = ?", [nombre]))[0];
+
     // ================= A) Cobrar =================
     await p.goto(FRONT + "/cuentas-abiertas");
     await p.getByRole("heading", { name: "Cuentas abiertas", exact: true }).waitFor();
@@ -406,19 +418,24 @@ const q = (sql, p) => new Promise((res, rej) => db.query(sql, p || [], (e, r) =>
     await shot("error.png").catch(() => {});
     ok.push(["script completo", false]);
   } finally {
-    await browser.close();
+    if (browser) await browser.close().catch(() => {});
     // ---- restaurar ----
+    // Cada paso por separado: si uno falla se avisa y se siguen los demás.
+    // Las cuentas van primero porque apuntan a sus ventas.
+    const paso = async (sql, params) => {
+      try { await q(sql, params); } catch (e) { console.error("NO SE RESTAURÓ:", sql.slice(0, 60), "-", e.message); ok.push(["restaurar la base", false]); }
+    };
     const ventas = `SELECT VentaId FROM venta WHERE VentaId > ${maxVenta} AND VentaUsuario = '${USUARIO}'`;
-    await q(`DELETE FROM ventacreditopago WHERE VentaCreditoId IN (SELECT VentaCreditoId FROM ventacredito WHERE VentaId IN (${ventas}))`);
-    await q(`DELETE FROM ventacredito WHERE VentaId IN (${ventas})`);
-    await q(`DELETE FROM ventaproducto WHERE VentaId IN (${ventas})`);
-    await q(`DELETE FROM venta WHERE VentaId IN (${ventas})`);
-    await q("DELETE FROM registrodiariocaja WHERE RegistroDiarioCajaId > ? AND CajaId = ?", [maxReg, CAJA]);
-    await q("UPDATE caja SET CajaMonto = ? WHERE CajaId = ?", [cajaAntes, CAJA]);
-    for (const r of prods) await q("UPDATE producto SET ProductoStock = ?, ProductoStockUnitario = ? WHERE ProductoId = ?", [r.ProductoStock, r.ProductoStockUnitario, r.ProductoId]);
-    for (const r of almacen) await q("UPDATE productoalmacen SET ProductoAlmacenStock = ?, ProductoAlmacenStockUnitario = ? WHERE ProductoId = ? AND AlmacenId = ?", [r.ProductoAlmacenStock, r.ProductoAlmacenStockUnitario, r.ProductoId, r.AlmacenId]);
-    await q("DELETE FROM cuentaabiertaitem WHERE CuentaAbiertaId IN (SELECT CuentaAbiertaId FROM cuentaabierta WHERE CuentaAbiertaNombre LIKE 'E2E %')");
-    await q("DELETE FROM cuentaabierta WHERE CuentaAbiertaNombre LIKE 'E2E %'");
+    await paso("DELETE FROM cuentaabiertaitem WHERE CuentaAbiertaId IN (SELECT CuentaAbiertaId FROM cuentaabierta WHERE CuentaAbiertaNombre LIKE 'E2E %')");
+    await paso("DELETE FROM cuentaabierta WHERE CuentaAbiertaNombre LIKE 'E2E %'");
+    await paso(`DELETE FROM ventacreditopago WHERE VentaCreditoId IN (SELECT VentaCreditoId FROM ventacredito WHERE VentaId IN (${ventas}))`);
+    await paso(`DELETE FROM ventacredito WHERE VentaId IN (${ventas})`);
+    await paso(`DELETE FROM ventaproducto WHERE VentaId IN (${ventas})`);
+    await paso(`DELETE FROM venta WHERE VentaId IN (${ventas})`);
+    await paso("DELETE FROM registrodiariocaja WHERE RegistroDiarioCajaId > ? AND CajaId = ?", [maxReg, CAJA]);
+    await paso("UPDATE caja SET CajaMonto = ? WHERE CajaId = ?", [cajaAntes, CAJA]);
+    for (const r of prods) await paso("UPDATE producto SET ProductoStock = ?, ProductoStockUnitario = ? WHERE ProductoId = ?", [r.ProductoStock, r.ProductoStockUnitario, r.ProductoId]);
+    for (const r of almacen) await paso("UPDATE productoalmacen SET ProductoAlmacenStock = ?, ProductoAlmacenStockUnitario = ? WHERE ProductoId = ? AND AlmacenId = ?", [r.ProductoAlmacenStock, r.ProductoAlmacenStockUnitario, r.ProductoId, r.AlmacenId]);
     await db.end();
   }
   process.exit(ok.every(([, c]) => c) ? 0 : 1);
