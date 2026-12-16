@@ -31,6 +31,10 @@ import InvoicePrintModal from "../../components/common/InvoicePrintModal";
 import { getCombos } from "../../services/combos.service";
 import Pagination from "../../components/common/Pagination";
 import {
+  diferenciasCuenta,
+  type LineaComparable,
+} from "../../utils/cuentaAbiertaDiferencias";
+import {
   formatMiles,
   generatePresupuestoPDF,
   type CarritoItem,
@@ -139,6 +143,8 @@ export default function Sales() {
     // Líneas de la cuenta cargadas al carrito: si alguien anota o quita algo
     // antes de facturar, la API rechaza el cobro en vez de dejarlo sin cobrar.
     itemIds: number[];
+    // Lo anotado, para avisar al cobrar si el carrito ya no coincide.
+    anotado: LineaComparable[];
   } | null>(null);
   const [showPagoModal, setShowPagoModal] = useState(false);
   const [combos, setCombos] = useState<Combo[]>([]);
@@ -191,6 +197,12 @@ export default function Sales() {
       nombre: c.CuentaAbiertaNombre,
       credito: st.credito,
       itemIds: vigentes.map((i) => i.CuentaAbiertaItemId),
+      anotado: vigentes.map((i) => ({
+        productoId: Number(i.ProductoId),
+        nombre: i.ProductoNombre || `Producto ${i.ProductoId}`,
+        cantidad: Number(i.CuentaAbiertaItemCantidad),
+        total: Number(i.CuentaAbiertaItemPrecio) * Number(i.CuentaAbiertaItemCantidad),
+      })),
     });
     setCarrito(
       vigentes
@@ -573,6 +585,59 @@ export default function Sales() {
     const cantidadRestante = cantidad % comboCantidad;
     return cantidadCombos * comboPrecio + cantidadRestante * precioUnitario;
   }
+
+  /**
+   * "Pagar". Si se está cobrando una cuenta abierta y el carrito ya no
+   * coincide con lo anotado (se quitó o cambió algo), avisa la diferencia
+   * antes de seguir: al confirmar, la cuenta se cierra y lo quitado no se cobra.
+   */
+  const abrirPago = async () => {
+    if (cuentaCobro && !isDevolucion) {
+      const difs = diferenciasCuenta(
+        cuentaCobro.anotado,
+        carrito.map((p) => ({
+          productoId: Number(p.id),
+          nombre: p.nombre,
+          cantidad: Number(p.cantidad),
+          total: obtenerTotal(p),
+        })),
+      );
+      if (difs.length > 0) {
+        // Punto de miles también en 4 cifras ("8.000"; es-ES no agrupa 8000).
+        const gs = (n: number) =>
+          `Gs. ${String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ".")}`;
+        const esc = (t: string) =>
+          t.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
+        const totalAnotado = cuentaCobro.anotado.reduce((a, l) => a + l.total, 0);
+        const filas = difs
+          .map(
+            (d) =>
+              `<tr><td style="text-align:left">${esc(d.nombre)}</td>` +
+              `<td>${d.anotado.cantidad} · ${gs(d.anotado.total)}</td>` +
+              `<td>${d.enCarrito.cantidad} · ${gs(d.enCarrito.total)}</td></tr>`,
+          )
+          .join("");
+        const r = await Swal.fire({
+          icon: "warning",
+          title: "El carrito no coincide con lo anotado",
+          html:
+            `<p>La cuenta de <b>${esc(cuentaCobro.nombre)}</b> se va a cerrar con lo que está en el carrito; ` +
+            `lo que falte no se cobra.</p>` +
+            `<table style="width:100%;margin-top:8px;font-size:14px">` +
+            `<thead><tr><th style="text-align:left">Producto</th><th>Anotado</th><th>En el carrito</th></tr></thead>` +
+            `<tbody>${filas}</tbody></table>` +
+            `<p style="margin-top:8px">Total anotado: <b>${gs(totalAnotado)}</b> · ` +
+            `En el carrito: <b>${gs(total)}</b></p>`,
+          showCancelButton: true,
+          confirmButtonText: "Cobrar igual",
+          cancelButtonText: "Volver al carrito",
+          focusCancel: true,
+        });
+        if (!r.isConfirmed) return;
+      }
+    }
+    setShowModal(true);
+  };
 
   const sendRequest = async () => {
     // Los servicios (cancha/pelota) no tienen precio sugerido: el cajero debe
@@ -1286,7 +1351,7 @@ export default function Sales() {
                   ? "bg-red-500 border-red-500 hover:bg-red-600"
                   : "bg-blue-500 border-blue-500 hover:bg-blue-600"
               }`}
-              onClick={() => setShowModal(true)}
+              onClick={abrirPago}
             >
               {isDevolucion ? "Devolver" : "Pagar"}
             </button>
