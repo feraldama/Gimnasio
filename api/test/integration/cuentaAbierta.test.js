@@ -76,7 +76,7 @@ describe(
       );
       await q("DELETE FROM cuentaabierta WHERE CuentaAbiertaNombre LIKE 'TEST-CTAAB%'");
       // Ventas que hicieron los cajeros de prueba al cobrar, con su crédito y caja.
-      const ventas = `SELECT VentaId FROM venta WHERE VentaUsuario IN ('${cajero.id}', '${cajero2.id}')`;
+      const ventas = `SELECT VentaId FROM venta WHERE VentaUsuario IN ('${cajero.id}', '${cajero2.id}', '${admin.id}')`;
       await q(`DELETE FROM ventacreditopago WHERE VentaCreditoId IN
                  (SELECT VentaCreditoId FROM ventacredito WHERE VentaId IN (${ventas}))`);
       await q(`DELETE FROM ventacredito WHERE VentaId IN (${ventas})`);
@@ -435,6 +435,10 @@ describe(
       assert.equal(await ventasDeLaCaja(), antes);
       const ventasCajero2 = await q("SELECT COUNT(*)::int AS n FROM venta WHERE VentaUsuario = ?", [cajero2.id]);
       assert.equal(Number(ventasCajero2[0].n), 0);
+      // El admin (sin límite de local) sí la cobra.
+      const r2 = await confirmar(id, { usuario: admin, local: 1 });
+      assert.equal(r2.status, 201, r2.body.message);
+      assert.equal((await estadoDe(id)).CuentaAbiertaEstado, "C");
     });
 
     test("cuenta inexistente: 404", async () => {
