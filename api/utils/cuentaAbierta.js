@@ -56,9 +56,22 @@ function validarMotivoAnulacion(motivo) {
   return { motivo: m };
 }
 
+/** Día del historial de cerradas: "AAAA-MM-DD" y que exista en el calendario. */
+function validarDia(valor) {
+  const v = String(valor ?? "").trim();
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+  if (m) {
+    const [a, mes, d] = m.slice(1).map(Number);
+    const f = new Date(Date.UTC(a, mes - 1, d));
+    if (f.getUTCFullYear() === a && f.getUTCMonth() === mes - 1 && f.getUTCDate() === d) return { dia: v };
+  }
+  return { error: "Fecha inválida (AAAA-MM-DD)" };
+}
+
 module.exports = {
   validarNombre,
   validarItem,
   validarMotivoAnulacion,
+  validarDia,
   NOMBRE_MAX,
 };

@@ -45,6 +45,7 @@ import {
   separarCantidad,
 } from "../../utils/cuentasAbiertasBusqueda";
 import { agruparLineas } from "../../utils/cuentasAbiertasLineas";
+import { diaLocal, resumenCerradas } from "../../utils/cuentasAbiertasHistorial";
 
 /**
  * Cuentas abiertas: el "cuaderno" de torneos en el sistema.
@@ -108,6 +109,16 @@ export default function CuentasAbiertasPage() {
   const [anotando, setAnotando] = useState<CuentaAbierta | null>(null);
   const [detalle, setDetalle] = useState<CuentaAbierta | null>(null);
   const [anulando, setAnulando] = useState<CuentaAbierta | null>(null);
+  // "Cerradas": historial del día para revisar lo que se cobró o anuló.
+  const [vista, setVista] = useState<"abiertas" | "cerradas">("abiertas");
+
+  const verDetalle = async (id: number) => {
+    try {
+      setDetalle(await getCuentaAbierta(id));
+    } catch (e) {
+      Swal.fire({ icon: "error", title: "No se pudo abrir", text: mensaje(e, "") });
+    }
+  };
 
   const cargar = useCallback(async (silencioso = false) => {
     if (!silencioso) setCargando(true);
@@ -252,88 +263,112 @@ export default function CuentasAbiertasPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="ghost" leftIcon={ArrowPathIcon} onClick={() => cargar()} aria-label="Actualizar">
-            Actualizar
-          </Button>
-        </div>
-      </div>
-
-      <div className="space-y-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="min-w-[16rem] flex-1">
-            <TextInput
-              ref={cajaRef}
-              autoFocus
-              leftIcon={MagnifyingGlassIcon}
-              placeholder={puedeCrear ? "Nombre o apodo: busca la cuenta o la abre (ej.: Nino)" : "Buscar cuenta…"}
-              value={texto}
-              maxLength={60}
-              onChange={(e) => setTexto(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  enterEnCaja();
-                } else if (e.key === "Escape") {
-                  setTexto("");
-                }
-              }}
-              aria-label="Buscar o abrir cuenta"
-            />
-          </div>
-          {puedeCrear && nombreNuevo && (
-            <Button leftIcon={PlusIcon} loading={abriendo} onClick={() => abrir(nombreNuevo)}>
-              Abrir cuenta “{nombreNuevo}”
+          {vista === "abiertas" && (
+            <Button variant="ghost" leftIcon={ArrowPathIcon} onClick={() => cargar()} aria-label="Actualizar">
+              Actualizar
             </Button>
           )}
         </div>
-        {puedeCrear && decision.tipo !== "vacia" && (
-          <p className="text-xs text-text-muted" aria-live="polite">
-            {decision.tipo === "existente"
-              ? `Enter: anotar en la cuenta de ${decision.cuenta.CuentaAbiertaNombre}`
-              : decision.tipo === "nueva"
-                ? `Enter: abrir la cuenta “${decision.nombre}”`
-                : `${decision.cantidad} cuentas coinciden: elegí la tarjeta o seguí escribiendo`}
-          </p>
-        )}
       </div>
 
-      {cargando ? (
-        <LoadingState message="Cargando cuentas…" />
-      ) : error ? (
-        <ErrorState message={error} onRetry={() => cargar()} />
-      ) : visibles.length === 0 ? (
-        <EmptyState
-          icon={ClipboardDocumentListIcon}
-          title={cuentas.length ? "Ninguna cuenta coincide" : "No hay cuentas abiertas"}
-          description={
-            cuentas.length ? undefined : "Escribí un nombre arriba y apretá Enter para abrir la cuenta y anotar."
-          }
-        />
+      <div role="tablist" aria-label="Ver cuentas" className="flex gap-1 border-b border-border">
+        {(
+          [
+            ["abiertas", "Abiertas"],
+            ["cerradas", "Cerradas"],
+          ] as const
+        ).map(([v, etiqueta]) => (
+          <button
+            key={v}
+            type="button"
+            role="tab"
+            aria-selected={vista === v}
+            onClick={() => setVista(v)}
+            className={`-mb-px border-b-2 px-3 py-1.5 text-sm font-medium ${
+              vista === v ? "border-brand-600 text-brand-700" : "border-transparent text-text-muted hover:text-text"
+            }`}
+          >
+            {etiqueta}
+          </button>
+        ))}
+      </div>
+
+      {vista === "cerradas" ? (
+        <HistorialCerradas onDetalle={verDetalle} />
       ) : (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {visibles.map((c) => (
-            <TarjetaCuenta
-              key={c.CuentaAbiertaId}
-              cuenta={c}
-              puedeAnotar={puedeCrear}
-              puedeEditar={puedeEditar}
-              puedeAnular={puedeAnular}
-              puedeCobrar={puedeCobrar}
-              onAnotar={() => setAnotando(c)}
-              onQuitar={(itemId, texto) => quitar(c, itemId, texto)}
-              onRenombrar={() => renombrar(c)}
-              onDetalle={async () => {
-                try {
-                  setDetalle(await getCuentaAbierta(c.CuentaAbiertaId));
-                } catch (e) {
-                  Swal.fire({ icon: "error", title: "No se pudo abrir", text: mensaje(e, "") });
-                }
-              }}
-              onAnular={() => setAnulando(c)}
-              onCobrar={(credito) => cobrar(c, credito)}
+        <>
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="min-w-[16rem] flex-1">
+                <TextInput
+                  ref={cajaRef}
+                  autoFocus
+                  leftIcon={MagnifyingGlassIcon}
+                  placeholder={puedeCrear ? "Nombre o apodo: busca la cuenta o la abre (ej.: Nino)" : "Buscar cuenta…"}
+                  value={texto}
+                  maxLength={60}
+                  onChange={(e) => setTexto(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      enterEnCaja();
+                    } else if (e.key === "Escape") {
+                      setTexto("");
+                    }
+                  }}
+                  aria-label="Buscar o abrir cuenta"
+                />
+              </div>
+              {puedeCrear && nombreNuevo && (
+                <Button leftIcon={PlusIcon} loading={abriendo} onClick={() => abrir(nombreNuevo)}>
+                  Abrir cuenta “{nombreNuevo}”
+                </Button>
+              )}
+            </div>
+            {puedeCrear && decision.tipo !== "vacia" && (
+              <p className="text-xs text-text-muted" aria-live="polite">
+                {decision.tipo === "existente"
+                  ? `Enter: anotar en la cuenta de ${decision.cuenta.CuentaAbiertaNombre}`
+                  : decision.tipo === "nueva"
+                    ? `Enter: abrir la cuenta “${decision.nombre}”`
+                    : `${decision.cantidad} cuentas coinciden: elegí la tarjeta o seguí escribiendo`}
+              </p>
+            )}
+          </div>
+
+          {cargando ? (
+            <LoadingState message="Cargando cuentas…" />
+          ) : error ? (
+            <ErrorState message={error} onRetry={() => cargar()} />
+          ) : visibles.length === 0 ? (
+            <EmptyState
+              icon={ClipboardDocumentListIcon}
+              title={cuentas.length ? "Ninguna cuenta coincide" : "No hay cuentas abiertas"}
+              description={
+                cuentas.length ? undefined : "Escribí un nombre arriba y apretá Enter para abrir la cuenta y anotar."
+              }
             />
-          ))}
-        </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              {visibles.map((c) => (
+                <TarjetaCuenta
+                  key={c.CuentaAbiertaId}
+                  cuenta={c}
+                  puedeAnotar={puedeCrear}
+                  puedeEditar={puedeEditar}
+                  puedeAnular={puedeAnular}
+                  puedeCobrar={puedeCobrar}
+                  onAnotar={() => setAnotando(c)}
+                  onQuitar={(itemId, texto) => quitar(c, itemId, texto)}
+                  onRenombrar={() => renombrar(c)}
+                  onDetalle={() => verDetalle(c.CuentaAbiertaId)}
+                  onAnular={() => setAnulando(c)}
+                  onCobrar={(credito) => cobrar(c, credito)}
+                />
+              ))}
+            </div>
+          )}
+        </>
       )}
 
       {anotando && (
@@ -357,6 +392,148 @@ export default function CuentasAbiertasPage() {
             setAnulando(null);
           }}
         />
+      )}
+    </div>
+  );
+}
+
+const ESTADO_CIERRE: Record<string, { texto: string; clase: string }> = {
+  C: { texto: "Cobrada", clase: "bg-success-50 text-success-700" },
+  R: { texto: "A su cuenta", clase: "bg-warning-50 text-warning-700" },
+  X: { texto: "Anulada", clase: "bg-danger-50 text-danger-700" },
+};
+
+/**
+ * Cuentas cerradas de un día (cobradas, pasadas a crédito o anuladas), para
+ * revisar después qué se anotó, quién cerró y con qué venta. Sólo lectura.
+ */
+function HistorialCerradas({ onDetalle }: { onDetalle: (id: number) => void }) {
+  const hoy = diaLocal();
+  const [dia, setDia] = useState(hoy);
+  const [cuentas, setCuentas] = useState<CuentaAbierta[]>([]);
+  const [cargando, setCargando] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [filtro, setFiltro] = useState("");
+
+  const cargar = useCallback(async () => {
+    setCargando(true);
+    try {
+      setCuentas(await getCuentasAbiertas(["C", "R", "X"], dia));
+      setError(null);
+    } catch (e) {
+      setError(mensaje(e, "No se pudieron cargar las cuentas"));
+    } finally {
+      setCargando(false);
+    }
+  }, [dia]);
+
+  useEffect(() => {
+    cargar();
+  }, [cargar]);
+
+  const r = resumenCerradas(cuentas);
+  const visibles = filtrarCuentas(filtro, cuentas);
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="text-sm text-text-muted">
+          Cerradas el día
+          <input
+            type="date"
+            value={dia}
+            max={hoy}
+            onChange={(e) => e.target.value && setDia(e.target.value)}
+            className="ml-2 rounded-md border border-border bg-surface px-2 py-1 text-text"
+            aria-label="Día de cierre"
+          />
+        </label>
+        <div className="min-w-[14rem] flex-1">
+          <TextInput
+            leftIcon={MagnifyingGlassIcon}
+            placeholder="Buscar por nombre o cliente…"
+            value={filtro}
+            onChange={(e) => setFiltro(e.target.value)}
+            aria-label="Buscar cuenta cerrada"
+          />
+        </div>
+        <Button variant="ghost" leftIcon={ArrowPathIcon} onClick={() => cargar()} aria-label="Actualizar cerradas">
+          Actualizar
+        </Button>
+      </div>
+
+      {!cargando && !error && cuentas.length > 0 && (
+        <p className="text-sm text-text-muted" aria-live="polite">
+          Cobradas: {r.cobradas.cantidad} · Gs. <span className="font-num">{formatMiles(r.cobradas.total)}</span>
+          {" · "}A su cuenta: {r.credito.cantidad} · Gs.{" "}
+          <span className="font-num">{formatMiles(r.credito.total)}</span>
+          {" · "}Anuladas: {r.anuladas.cantidad}
+        </p>
+      )}
+
+      {cargando ? (
+        <LoadingState message="Cargando cuentas…" />
+      ) : error ? (
+        <ErrorState message={error} onRetry={() => cargar()} />
+      ) : visibles.length === 0 ? (
+        <EmptyState
+          icon={ClipboardDocumentListIcon}
+          title={cuentas.length ? "Ninguna cuenta coincide" : "No se cerró ninguna cuenta ese día"}
+        />
+      ) : (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          {visibles.map((c) => {
+            const e = ESTADO_CIERRE[c.CuentaAbiertaEstado];
+            return (
+              <div key={c.CuentaAbiertaId} className="flex flex-col rounded-lg border border-border bg-surface shadow-sm">
+                <div className="flex items-start justify-between gap-2 border-b border-border p-3">
+                  <div className="min-w-0">
+                    <div className="truncate text-lg font-semibold text-text-strong">{c.CuentaAbiertaNombre}</div>
+                    {/* "SIN NOMBRE ..." es el cliente genérico del POS: no aporta. */}
+                    {c.cliente_nombre && !normalizar(c.cliente_nombre).startsWith("sin nombre") && (
+                      <div className="flex items-center gap-1 text-xs text-text-muted">
+                        <UserIcon className="h-3 w-3" />
+                        {c.cliente_nombre}
+                      </div>
+                    )}
+                    <div className="text-xs text-text-muted">
+                      Cerrada {hora(c.CuentaAbiertaCierre)} por {c.CuentaAbiertaUsuarioCierre || "?"}
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <span className={`whitespace-nowrap rounded px-1.5 py-0.5 text-xs font-medium ${e?.clase ?? ""}`}>
+                      {e?.texto ?? c.CuentaAbiertaEstado}
+                    </span>
+                    <div className="font-num text-xl font-bold text-text-strong">{formatMiles(c.total)}</div>
+                    <button
+                      type="button"
+                      className="text-xs text-brand-700 hover:underline"
+                      onClick={() => onDetalle(c.CuentaAbiertaId)}
+                    >
+                      Ver detalle
+                    </button>
+                  </div>
+                </div>
+                <ul className="flex-1 divide-y divide-border px-3">
+                  {c.items.length === 0 && <li className="py-3 text-sm text-text-muted">Sin anotaciones.</li>}
+                  {agruparLineas(c.items).map((g) => (
+                    <li key={g.ultimo.CuentaAbiertaItemId} className="flex justify-between gap-2 py-1.5 text-sm">
+                      <span className="min-w-0 truncate text-text">
+                        {g.cantidad} × {g.nombre}
+                      </span>
+                      <span className="font-num text-text-muted">{formatMiles(g.total)}</span>
+                    </li>
+                  ))}
+                </ul>
+                <div className="border-t border-border p-3 text-xs text-text-muted">
+                  {c.VentaId ? `Venta N° ${c.VentaId}` : ""}
+                  {c.CuentaAbiertaMotivo ? `Motivo: ${c.CuentaAbiertaMotivo}` : ""}
+                  {` · abierta ${hora(c.CuentaAbiertaFecha)} por ${c.UsuarioId}`}
+                </div>
+              </div>
+            );
+          })}
+        </div>
       )}
     </div>
   );
@@ -882,13 +1059,16 @@ function ModalDetalle({ cuenta: c, onClose }: { cuenta: CuentaAbierta; onClose: 
         {c.cliente_nombre ? ` · cliente ${c.cliente_nombre}` : ""}
         {c.VentaId ? ` · venta N° ${c.VentaId}` : ""}
         {c.CuentaAbiertaMotivo ? ` · motivo: ${c.CuentaAbiertaMotivo}` : ""}
+        {c.CuentaAbiertaCierre
+          ? ` · cerrada ${hora(c.CuentaAbiertaCierre)} por ${c.CuentaAbiertaUsuarioCierre || "?"}`
+          : ""}
       </div>
       <table className="w-full text-sm">
         <thead>
           <tr className="text-left text-xs uppercase tracking-wider text-text-muted">
             <th className="py-1">Producto</th>
             <th className="py-1 text-right">Total</th>
-            <th className="py-1">Anotó</th>
+            <th className="py-1 pl-4">Anotó</th>
           </tr>
         </thead>
         <tbody>
@@ -905,7 +1085,7 @@ function ModalDetalle({ cuenta: c, onClose }: { cuenta: CuentaAbierta; onClose: 
                 <td className={`py-1.5 text-right font-num ${quitado ? "text-text-muted line-through" : ""}`}>
                   {formatMiles(i.CuentaAbiertaItemCantidad * i.CuentaAbiertaItemPrecio)}
                 </td>
-                <td className="py-1.5 text-xs text-text-muted">
+                <td className="py-1.5 pl-4 text-xs text-text-muted">
                   {i.UsuarioId} · {hora(i.CuentaAbiertaItemFecha)}
                   {quitado && (
                     <div className="text-danger-700">

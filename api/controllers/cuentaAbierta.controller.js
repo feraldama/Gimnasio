@@ -4,7 +4,7 @@
 // puede indicar otro con localId (query o body).
 const db = require("../config/db");
 const Cuenta = require("../models/cuentaAbierta.model");
-const { validarNombre, validarItem, validarMotivoAnulacion } = require("../utils/cuentaAbierta");
+const { validarNombre, validarItem, validarMotivoAnulacion, validarDia } = require("../utils/cuentaAbierta");
 const { sendError } = require("../utils/errors");
 
 const ESTADOS_VALIDOS = Object.values(Cuenta.ESTADOS);
@@ -59,7 +59,14 @@ exports.listar = async (req, res) => {
     if (estados.some((e) => !ESTADOS_VALIDOS.includes(e))) {
       return res.status(400).json({ success: false, message: "Estado inválido" });
     }
-    const data = await Cuenta.listar({ localId, estados });
+    // fecha: sólo las que se cerraron ese día (historial de cerradas).
+    let cierre = null;
+    if (req.query.fecha !== undefined) {
+      const f = validarDia(req.query.fecha);
+      if (f.error) return res.status(400).json({ success: false, message: f.error });
+      cierre = f.dia;
+    }
+    const data = await Cuenta.listar({ localId, estados, cierre });
     res.json({ success: true, data });
   } catch (e) {
     responderError(res, e);

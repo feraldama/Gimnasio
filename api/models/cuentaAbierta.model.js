@@ -109,13 +109,21 @@ async function conItems(cuentas, { incluirAnulados }) {
   });
 }
 
-/** Cuentas de un local en los estados pedidos (por defecto, las abiertas). */
-async function listar({ localId, estados = [ESTADOS.ABIERTA] }) {
+/**
+ * Cuentas de un local en los estados pedidos (por defecto, las abiertas). Con
+ * `cierre` ("AAAA-MM-DD"), sólo las cerradas ese día, las últimas primero.
+ */
+async function listar({ localId, estados = [ESTADOS.ABIERTA], cierre = null }) {
   const [cuentas] = await db.promise().query(
-    `${SQL_CUENTAS}
-      WHERE c.LocalId = ? AND c.CuentaAbiertaEstado = ANY(?::text[])
-      ORDER BY c.CuentaAbiertaId`,
-    [localId, estados]
+    cierre
+      ? `${SQL_CUENTAS}
+          WHERE c.LocalId = ? AND c.CuentaAbiertaEstado = ANY(?::text[])
+            AND c.CuentaAbiertaCierre >= ?::date AND c.CuentaAbiertaCierre < ?::date + 1
+          ORDER BY c.CuentaAbiertaCierre DESC, c.CuentaAbiertaId DESC`
+      : `${SQL_CUENTAS}
+          WHERE c.LocalId = ? AND c.CuentaAbiertaEstado = ANY(?::text[])
+          ORDER BY c.CuentaAbiertaId`,
+    cierre ? [localId, estados, cierre, cierre] : [localId, estados]
   );
   return conItems(cuentas, { incluirAnulados: false });
 }

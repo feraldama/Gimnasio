@@ -5,6 +5,7 @@ const {
   validarNombre,
   validarItem,
   validarMotivoAnulacion,
+  validarDia,
 } = require("../utils/cuentaAbierta");
 
 test("nombre: se recorta y es obligatorio", () => {
@@ -51,4 +52,12 @@ test("motivo de anulación: obligatorio, 3 a 200 caracteres", () => {
   assert.ok(validarMotivoAnulacion("ab").error);
   assert.ok(validarMotivoAnulacion(null).error);
   assert.ok(validarMotivoAnulacion("x".repeat(201)).error);
+});
+
+test("día del historial: AAAA-MM-DD y que exista", () => {
+  assert.deepEqual(validarDia("2026-12-16"), { dia: "2026-12-16" });
+  assert.deepEqual(validarDia(" 2024-02-29 "), { dia: "2024-02-29" });
+  for (const malo of ["2026-13-01", "2026-02-30", "2025-02-29", "16/12/2026", "hoy", "", null, "2026-12-16; DROP"]) {
+    assert.ok(validarDia(malo).error, String(malo));
+  }
 });

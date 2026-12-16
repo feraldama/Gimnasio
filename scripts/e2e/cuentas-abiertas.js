@@ -9,6 +9,7 @@
 //   E) caja única, "Más usados", "3" + botón, "2 grip", cancha a mano, nombre
 //      repetido.
 //   F) Deshacer, líneas agrupadas en la tarjeta y el POS, cobrar desde Anotar.
+//   G) historial de cerradas: estado, venta, resumen, buscador, detalle, otro día.
 // Deja la base como estaba (ventas, caja, stock, cuentas "E2E ...").
 // Uso: node scripts/e2e/cuentas-abiertas.js <dir-api> <dir-salida-capturas>
 // Variables: E2E_BASE_DE_PRUEBA=1 (obligatoria: confirma que la base de
@@ -411,6 +412,36 @@ const q = (sql, p) => new Promise((res, rej) => db.query(sql, p || [], (e, r) =>
     const cF = await cuentaEnBase("E2E Fede");
     const vF = (await q("SELECT Total FROM venta WHERE VentaId = ?", [cF.VentaId]))[0];
     chequear("F: cobrar desde Anotar cierra la cuenta por 32.000", cF.CuentaAbiertaEstado === "C" && Number(vF.Total) === 32000);
+
+    // ================= G) Historial de cerradas =================
+    await p.getByRole("tab", { name: "Cerradas" }).click();
+    const cerrada = (nombre) => p.locator("div.rounded-lg.border", { hasText: nombre }).filter({ has: p.getByRole("button", { name: "Ver detalle" }) });
+    await cerrada("E2E Fede").first().waitFor();
+    const tG = cerrada("E2E Fede").first();
+    chequear("G: Fede aparece cobrada con su venta y quién cerró",
+      (await tG.getByText("Cobrada", { exact: true }).count()) === 1 &&
+      (await tG.getByText(`Venta N° ${cF.VentaId}`).count()) === 1 &&
+      (await tG.getByText(`por ${USUARIO}`).count()) >= 1);
+    chequear("G: Gary aparece como 'A su cuenta'", (await cerrada("E2E Gary").first().getByText("A su cuenta", { exact: true }).count()) === 1);
+    chequear("G: hay resumen del día", (await p.getByText(/Cobradas: \d+ · Gs\./).count()) === 1);
+    await shot("G-cerradas.png");
+    await p.getByLabel("Buscar cuenta cerrada").fill("E2E Fe");
+    chequear("G: el buscador filtra", (await cerrada("E2E Gary").count()) === 0 && (await cerrada("E2E Fede").count()) === 1);
+    await tG.getByRole("button", { name: "Ver detalle" }).click();
+    const mG = p.getByRole("dialog");
+    await mG.waitFor();
+    chequear("G: el detalle muestra quién cerró y lo quitado", (await mG.getByText(new RegExp(`cerrada .* por ${USUARIO}`)).count()) === 1 &&
+      (await mG.getByText(`Quitó ${USUARIO}`).count()) >= 1);
+    await shot("G-historial.png");
+    await mG.getByRole("button", { name: "Cerrar" }).click();
+    const ayer = new Date(Date.now() - 86400000);
+    const pad = (n) => String(n).padStart(2, "0");
+    await p.getByLabel("Día de cierre").fill(`${ayer.getFullYear()}-${pad(ayer.getMonth() + 1)}-${pad(ayer.getDate())}`);
+    await p.getByText(/No se cerró ninguna cuenta ese día|Ninguna cuenta coincide|Cerrada/).first().waitFor();
+    await pausa(500);
+    chequear("G: otro día no muestra las de hoy", (await cerrada("E2E Fede").count()) === 0);
+    await p.getByRole("tab", { name: "Abiertas" }).click();
+    chequear("G: volver a Abiertas muestra la caja", await p.getByLabel("Buscar o abrir cuenta").isVisible());
     chequear("sin excepciones en la página", errores.length === 0);
     if (errores.length) console.log(errores);
   } catch (e) {

@@ -43,10 +43,14 @@ const falla = (error: unknown, mensaje: string) => {
   return e.response?.data || { message: mensaje };
 };
 
-export const getCuentasAbiertas = async (estado?: EstadoCuenta[]): Promise<CuentaAbierta[]> => {
+/** Sin fecha: las del estado pedido (por defecto, abiertas). Con fecha (AAAA-MM-DD): las cerradas ese día. */
+export const getCuentasAbiertas = async (estado?: EstadoCuenta[], fecha?: string): Promise<CuentaAbierta[]> => {
   try {
     const r = await api.get("/cuentas-abiertas", {
-      params: estado?.length ? { estado: estado.join(",") } : {},
+      params: {
+        ...(estado?.length ? { estado: estado.join(",") } : {}),
+        ...(fecha ? { fecha } : {}),
+      },
     });
     return r.data.data;
   } catch (error) {

@@ -583,5 +583,60 @@ describe(
       const r = await llamar(ctrl.obtener, req(cajero, { params: { id: 2147483000 } }));
       assert.equal(r.status, 404);
     });
+
+    test("S16 historial: cerradas de un día, las últimas primero, sólo del local", async () => {
+      const dia = async (sql) => (await q(`SELECT to_char(${sql}, 'YYYY-MM-DD') AS d`))[0].d;
+      const hoy = await dia("CURRENT_DATE");
+      const ayer = await dia("CURRENT_DATE - 1");
+      const abrirYAnular = async (nombre, motivo) => {
+        const id = (await abrir(cajero, { Nombre: nombre })).body.data.CuentaAbiertaId;
+        await anotar(cajero, id, { ProductoId: ids.producto, Cantidad: 2, Precio: 5000 });
+        const r = await llamar(ctrl.anular, req(cajero, { params: { id }, body: { Motivo: motivo } }));
+        assert.equal(r.status, 200);
+        return id;
+      };
+      const h1 = await abrirYAnular("TEST-CTAAB HIST 1", "cargada dos veces");
+      const h2 = await abrirYAnular("TEST-CTAAB HIST 2", "era de otra persona");
+      const h3 = await abrirYAnular("TEST-CTAAB HIST 3", "se fue sin consumir");
+      const abierta = (await abrir(cajero, { Nombre: "TEST-CTAAB HIST ABIERTA" })).body.data.CuentaAbiertaId;
+      // h2 se cerró ayer; h3 después que h1.
+      await q("UPDATE cuentaabierta SET CuentaAbiertaCierre = CuentaAbiertaCierre - INTERVAL '1 day' WHERE CuentaAbiertaId = ?", [h2]);
+      await q("UPDATE cuentaabierta SET CuentaAbiertaCierre = CuentaAbiertaCierre + INTERVAL '1 second' WHERE CuentaAbiertaId = ?", [h3]);
+
+      const cerradas = (user, fecha) =>
+        llamar(ctrl.listar, req(user, { query: { estado: "C,R,X", fecha } }));
+      const deHoy = await cerradas(cajero, hoy);
+      assert.equal(deHoy.status, 200);
+      const propias = deHoy.body.data.filter((c) => c.CuentaAbiertaNombre.startsWith("TEST-CTAAB HIST"));
+      assert.deepEqual(propias.map((c) => c.CuentaAbiertaId), [h3, h1]);
+      assert.ok(!deHoy.body.data.some((c) => c.CuentaAbiertaId === abierta));
+      const c1 = propias[1];
+      assert.equal(c1.CuentaAbiertaEstado, "X");
+      assert.equal(c1.CuentaAbiertaMotivo, "cargada dos veces");
+      assert.equal(c1.CuentaAbiertaUsuarioCierre, cajero.id);
+      assert.equal(c1.total, 10000);
+      assert.equal(c1.items.length, 1);
+      const cierres = deHoy.body.data.map((c) => new Date(c.CuentaAbiertaCierre).getTime());
+      assert.deepEqual(cierres, [...cierres].sort((a, b) => b - a));
+
+      const deAyer = await cerradas(cajero, ayer);
+      assert.ok(deAyer.body.data.some((c) => c.CuentaAbiertaId === h2));
+      assert.ok(!deAyer.body.data.some((c) => c.CuentaAbiertaId === h1));
+
+      // El cajero del otro local no las ve, aunque pida el local 1.
+      const otro = await llamar(ctrl.listar, req(cajero2, { query: { estado: "C,R,X", fecha: hoy, localId: 1 } }));
+      assert.equal(otro.status, 200);
+      assert.ok(!otro.body.data.some((c) => c.CuentaAbiertaId === h1));
+
+      for (const mala of ["2026-13-01", "ayer"]) {
+        const r = await cerradas(cajero, mala);
+        assert.equal(r.status, 400, mala);
+        assert.equal(r.body.message, "Fecha inválida (AAAA-MM-DD)");
+      }
+      // Sin fecha, como antes: las abiertas.
+      const sinFecha = await llamar(ctrl.listar, req(cajero));
+      assert.ok(sinFecha.body.data.some((c) => c.CuentaAbiertaId === abierta));
+      assert.ok(!sinFecha.body.data.some((c) => c.CuentaAbiertaId === h1));
+    });
   }
 );
