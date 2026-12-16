@@ -153,6 +153,13 @@ export default function CuentasAbiertasPage() {
   // ver y abrir cuentas; la API se lo exige. Los demás usan el suyo.
   const localPropio = Number(user?.LocalId) || 0;
   const [locales, setLocales] = useState<LocalOpcion[]>([]);
+  // Para mostrar las líneas a precio de combo, igual que el total de la API.
+  const [combos, setCombos] = useState<Combo[]>([]);
+  useEffect(() => {
+    getCombos(1, 200)
+      .then((r: { data: Combo[] }) => setCombos(r.data || []))
+      .catch(() => setCombos([]));
+  }, []);
   const [localElegido, setLocalElegido] = useState(() => Number(localStorage.getItem(CLAVE_LOCAL)) || 0);
   const localId = localPropio || localElegido || null;
 
@@ -411,7 +418,7 @@ export default function CuentasAbiertasPage() {
       </div>
 
       {vista === "cerradas" ? (
-        <HistorialCerradas localId={localId} onDetalle={verDetalle} />
+        <HistorialCerradas localId={localId} combos={combos} onDetalle={verDetalle} />
       ) : (
         <>
           <div className="space-y-1">
@@ -468,6 +475,7 @@ export default function CuentasAbiertasPage() {
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
               {visibles.map((c) => (
                 <TarjetaCuenta
+                  combos={combos}
                   key={c.CuentaAbiertaId}
                   cuenta={c}
                   puedeAnotar={puedeCrear}
@@ -523,7 +531,15 @@ const ESTADO_CIERRE: Record<string, { texto: string; clase: string }> = {
  * Cuentas cerradas de un día (cobradas, pasadas a crédito o anuladas), para
  * revisar después qué se anotó, quién cerró y con qué venta. Sólo lectura.
  */
-function HistorialCerradas({ localId, onDetalle }: { localId: number | null; onDetalle: (id: number) => void }) {
+function HistorialCerradas({
+  localId,
+  combos,
+  onDetalle,
+}: {
+  localId: number | null;
+  combos: Combo[];
+  onDetalle: (id: number) => void;
+}) {
   const hoy = diaLocal();
   const [dia, setDia] = useState(hoy);
   const [cuentas, setCuentas] = useState<CuentaAbierta[]>([]);
@@ -633,10 +649,11 @@ function HistorialCerradas({ localId, onDetalle }: { localId: number | null; onD
                 </div>
                 <ul className="flex-1 divide-y divide-border px-3">
                   {c.items.length === 0 && <li className="py-3 text-sm text-text-muted">Sin anotaciones.</li>}
-                  {agruparLineas(c.items).map((g) => (
+                  {agruparLineas(c.items, combos).map((g) => (
                     <li key={g.ultimo.CuentaAbiertaItemId} className="flex justify-between gap-2 py-1.5 text-sm">
                       <span className="min-w-0 truncate text-text">
                         {g.cantidad} × {g.nombre}
+                        {g.combo && <span className="ml-1 text-xs font-medium text-brand-700">(combo)</span>}
                       </span>
                       <span className="font-num text-text-muted">{formatMiles(g.total)}</span>
                     </li>
@@ -658,6 +675,7 @@ function HistorialCerradas({ localId, onDetalle }: { localId: number | null; onD
 
 function TarjetaCuenta({
   cuenta: c,
+  combos,
   puedeAnotar,
   puedeEditar,
   puedeAnular,
@@ -670,6 +688,7 @@ function TarjetaCuenta({
   onCobrar,
 }: {
   cuenta: CuentaAbierta;
+  combos: Combo[];
   puedeAnotar: boolean;
   puedeEditar: boolean;
   puedeAnular: boolean;
@@ -728,7 +747,7 @@ function TarjetaCuenta({
         {c.items.length === 0 && <li className="py-3 text-sm text-text-muted">Sin anotaciones todavía.</li>}
         {/* Mismo producto y precio, en una línea ("4 × MUNICH"); el detalle
             muestra cada anotación. La ✕ quita la última anotación del grupo. */}
-        {agruparLineas(c.items).map((g) => {
+        {agruparLineas(c.items, combos).map((g) => {
           const i = g.ultimo;
           const texto = `${g.cantidad} × ${g.nombre}`;
           const textoUltima = `${i.CuentaAbiertaItemCantidad} × ${g.nombre}`;
@@ -740,6 +759,7 @@ function TarjetaCuenta({
             <li key={i.CuentaAbiertaItemId} className="flex items-center justify-between gap-2 py-1.5 text-sm">
               <span className="min-w-0 truncate text-text" title={titulo}>
                 {texto}
+                {g.combo && <span className="ml-1 text-xs font-medium text-brand-700">(combo)</span>}
               </span>
               <span className="flex items-center gap-1">
                 <span className="font-num text-text-muted">{formatMiles(g.total)}</span>

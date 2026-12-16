@@ -6,6 +6,7 @@ const {
   validarItem,
   validarMotivoAnulacion,
   validarDia,
+  totalCuentaConCombos,
 } = require("../utils/cuentaAbierta");
 
 test("nombre: se recorta y es obligatorio", () => {
@@ -60,4 +61,34 @@ test("día del historial: AAAA-MM-DD y que exista", () => {
   for (const malo of ["2026-13-01", "2026-02-30", "2025-02-29", "16/12/2026", "hoy", "", null, "2026-12-16; DROP"]) {
     assert.ok(validarDia(malo).error, String(malo));
   }
+});
+
+// Combos (COMBO MUNICH: 2 por 15.000; la Munich suelta a 8.000).
+const combos = [{ ProductoId: 7, ComboCantidad: 2, ComboPrecio: 15000 }];
+const munich = (cantidad, precio = 8000, extra = {}) => ({
+  ProductoId: 7, CuentaAbiertaItemCantidad: cantidad, CuentaAbiertaItemPrecio: precio, CuentaAbiertaItemAnulado: "N", ...extra,
+});
+
+test("total con combos: junta las anotaciones sueltas del mismo producto y precio", () => {
+  assert.equal(totalCuentaConCombos([munich(1), munich(1)], combos), 15000);
+  assert.equal(totalCuentaConCombos([munich(1), munich(2)], combos), 23000);
+  assert.equal(totalCuentaConCombos([munich(4)], combos), 30000);
+});
+
+test("total con combos: menos que el combo, sin combo o sin productos con combo", () => {
+  assert.equal(totalCuentaConCombos([munich(1)], combos), 8000);
+  assert.equal(totalCuentaConCombos([munich(2)], []), 16000);
+  assert.equal(totalCuentaConCombos([{ ...munich(2), ProductoId: 78, CuentaAbiertaItemPrecio: 20000 }], combos), 40000);
+});
+
+test("total con combos: nunca más que lo anotado y sin las líneas quitadas", () => {
+  // Precio puesto a mano por debajo del combo: se respeta.
+  assert.equal(totalCuentaConCombos([munich(2, 7000)], combos), 14000);
+  // Anotado con el botón del combo (2 × 7.500): queda en 15.000.
+  assert.equal(totalCuentaConCombos([munich(2, 7500)], combos), 15000);
+  // Precios distintos no se juntan: 1 a 8.000 + 1 a 9.000.
+  assert.equal(totalCuentaConCombos([munich(1), munich(1, 9000)], combos), 17000);
+  assert.equal(totalCuentaConCombos([munich(1), munich(1, 8000, { CuentaAbiertaItemAnulado: "S" })], combos), 8000);
+  // Totales que llegan como texto desde la base.
+  assert.equal(totalCuentaConCombos([munich("1", "8000"), munich("1", "8000")], [{ ProductoId: "7", ComboCantidad: "2", ComboPrecio: "15000" }]), 15000);
 });

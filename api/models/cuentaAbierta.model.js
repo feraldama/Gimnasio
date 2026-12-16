@@ -15,6 +15,7 @@
 // Errores de negocio: objetos { status, message } (los pasa sendError tal
 // cual; ver utils/errors.js).
 const db = require("../config/db");
+const { totalCuentaConCombos } = require("../utils/cuentaAbierta");
 
 const ESTADOS = { ABIERTA: "A", COBRADA: "C", CREDITO: "R", ANULADA: "X" };
 const CLIENTE_SIN_NOMBRE = 1;
@@ -89,7 +90,7 @@ const SQL_CUENTAS = `
     FROM cuentaabierta c
     LEFT JOIN clientes cl ON cl.ClienteId = c.ClienteId`;
 
-/** Agrega a cada cuenta sus líneas y el total (sin las anuladas). */
+/** Agrega a cada cuenta sus líneas y el total (sin las anuladas, con combos). */
 async function conItems(cuentas, { incluirAnulados }) {
   if (cuentas.length === 0) return [];
   const ids = cuentas.map((c) => c.CuentaAbiertaId);
@@ -100,12 +101,13 @@ async function conItems(cuentas, { incluirAnulados }) {
       ORDER BY i.CuentaAbiertaItemId`,
     [ids]
   );
+  // Los combos van en el total, como en el POS (utils/cuentaAbierta.totalCuentaConCombos).
+  const [combos] = await db
+    .promise()
+    .query("SELECT ProductoId, ComboCantidad, ComboPrecio FROM combo");
   return cuentas.map((c) => {
     const propios = items.filter((i) => i.CuentaAbiertaId === c.CuentaAbiertaId);
-    const total = propios
-      .filter((i) => i.CuentaAbiertaItemAnulado === "N")
-      .reduce((a, i) => a + Number(i.CuentaAbiertaItemCantidad) * Number(i.CuentaAbiertaItemPrecio), 0);
-    return { ...c, items: propios, total };
+    return { ...c, items: propios, total: totalCuentaConCombos(propios, combos) };
   });
 }
 

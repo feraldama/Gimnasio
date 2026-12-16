@@ -68,7 +68,43 @@ function validarDia(valor) {
   return { error: "Fecha inválida (AAAA-MM-DD)" };
 }
 
+/**
+ * Total de un producto anotado `cantidad` veces a `precio`, con su combo si lo
+ * tiene: combos completos al precio del combo y el resto al precio anotado,
+ * como el POS. Nunca más que lo anotado (un precio puesto a mano por debajo
+ * del combo se respeta). Misma regla en client/src/utils/cuentasAbiertasLineas.ts.
+ */
+function totalConCombo(cantidad, precio, combo) {
+  const anotado = cantidad * precio;
+  const cc = combo ? Number(combo.ComboCantidad) : 0;
+  if (!(cc > 0) || cantidad < cc) return anotado;
+  const conCombo = Math.floor(cantidad / cc) * Number(combo.ComboPrecio) + (cantidad % cc) * precio;
+  return Math.min(anotado, conCombo);
+}
+
+/**
+ * Total de una cuenta: las líneas vigentes del mismo producto y precio se
+ * juntan (1 + 1 Munich anotadas por separado = 2) y se les aplica el combo.
+ */
+function totalCuentaConCombos(items, combos = []) {
+  const comboDe = new Map(combos.map((k) => [Number(k.ProductoId), k]));
+  const grupos = new Map();
+  for (const i of items) {
+    if (i.CuentaAbiertaItemAnulado !== "N") continue;
+    const precio = Number(i.CuentaAbiertaItemPrecio);
+    const clave = `${Number(i.ProductoId)}|${precio}`;
+    const g = grupos.get(clave) || { productoId: Number(i.ProductoId), precio, cantidad: 0 };
+    g.cantidad += Number(i.CuentaAbiertaItemCantidad);
+    grupos.set(clave, g);
+  }
+  let total = 0;
+  for (const g of grupos.values()) total += totalConCombo(g.cantidad, g.precio, comboDe.get(g.productoId));
+  return total;
+}
+
 module.exports = {
+  totalConCombo,
+  totalCuentaConCombos,
   validarNombre,
   validarItem,
   validarMotivoAnulacion,

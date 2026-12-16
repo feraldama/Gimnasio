@@ -1,7 +1,7 @@
 // Reglas puras de Cuentas abiertas. Correr con: pnpm test (node --test; Node 22.18+ ejecuta TypeScript sin compilar).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { agruparLineas } from "../src/utils/cuentasAbiertasLineas.ts";
+import { agruparLineas, totalConCombo } from "../src/utils/cuentasAbiertasLineas.ts";
 
 const it = (id: number, prod: number, nombre: string, cant: number, precio: number, anulado: "S" | "N" = "N") => ({
   CuentaAbiertaItemId: id, ProductoId: prod, ProductoNombre: nombre,
@@ -29,4 +29,25 @@ test("lo último anotado del grupo es lo que se quita primero; no cuenta lo quit
   assert.equal(g[0].cantidad, 4);
   assert.equal(g[0].ultimo.CuentaAbiertaItemId, 12);
   assert.deepEqual(agruparLineas([]), []);
+});
+
+// Combos: COMBO MUNICH, 2 por 15.000 (misma regla que la API: utils/cuentaAbierta.js).
+const combos = [{ ProductoId: 7, ComboCantidad: 2, ComboPrecio: 15000 }];
+
+test("con combos: las anotaciones sueltas del mismo precio van a precio de combo", () => {
+  const g = agruparLineas([it(10, 7, "MUNICH", 1, 8000), it(11, 1, "CANCHA", 1, 30000), it(12, 7, "MUNICH", 2, 8000)], combos);
+  assert.deepEqual(g.map((l) => [l.productoId, l.cantidad, l.total, l.combo]), [
+    [7, 3, 23000, true],
+    [1, 1, 30000, false],
+  ]);
+  assert.equal(agruparLineas([it(10, 7, "MUNICH", 1, 8000)], combos)[0].combo, false, "una sola no llega al combo");
+  assert.equal(agruparLineas([it(10, 7, "MUNICH", 2, 8000)])[0].total, 16000, "sin la lista de combos, como antes");
+});
+
+test("con combos: nunca más que lo anotado", () => {
+  const [manual] = agruparLineas([it(10, 7, "MUNICH", 2, 7000)], combos);
+  assert.deepEqual([manual.total, manual.combo], [14000, false]);
+  const [boton] = agruparLineas([it(10, 7, "MUNICH", 2, 7500)], combos);
+  assert.equal(boton.total, 15000);
+  assert.equal(totalConCombo(5, 8000, { ProductoId: 7, ComboCantidad: "2", ComboPrecio: "15000" }), 38000);
 });

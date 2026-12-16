@@ -86,6 +86,7 @@ describe(
       await q(`DELETE FROM venta WHERE VentaId IN (${ventas})`);
       await q("DELETE FROM registrodiariocaja WHERE CajaId IN (SELECT CajaId FROM caja WHERE CajaDescripcion = 'TEST-CTAAB')");
       await q("DELETE FROM caja WHERE CajaDescripcion = 'TEST-CTAAB'");
+      await q("DELETE FROM combo WHERE ComboDescripcion LIKE 'TEST-CTAAB%'");
       await q("DELETE FROM productoalmacen WHERE ProductoId IN (SELECT ProductoId FROM producto WHERE ProductoNombre LIKE 'TEST-CTAAB%')");
       await q("DELETE FROM producto WHERE ProductoNombre LIKE 'TEST-CTAAB%'");
       await q("DELETE FROM clientes WHERE ClienteNombre = 'TEST-CTAAB'");
@@ -577,6 +578,28 @@ describe(
       const r1 = await llamar(ctrl.frecuentes, req(cajero, { query: { localId: 2 } }));
       assert.equal(r1.status, 200);
       assert.deepEqual(r1.body.data.map((p) => p.ProductoId), ids8(local1));
+    });
+
+    test("combo: las anotaciones sueltas del producto se cobran a precio de combo", async () => {
+      // COMBO de prueba: 2 por 15.000; suelta a 8.000.
+      const prod = (
+        await q(
+          `INSERT INTO producto (ProductoNombre, ProductoPrecioVenta, ProductoPrecioUnitario, ProductoServicio, ProductoCantidadCaja)
+           VALUES ('TEST-CTAAB CERVEZA', 8000, 8000, 0, 1)`
+        )
+      ).insertId;
+      await q(
+        "INSERT INTO combo (ComboDescripcion, ProductoId, ComboCantidad, ComboPrecio) VALUES ('TEST-CTAAB COMBO', ?, 2, 15000)",
+        [prod]
+      );
+      const id = (await abrir(cajero, { Nombre: "TEST-CTAAB Combo" })).body.data.CuentaAbiertaId;
+      await anotar(cajero, id, { ProductoId: prod, Cantidad: 1 });
+      const dos = (await anotar(cajero, id, { ProductoId: prod, Cantidad: 1 })).body.data;
+      assert.equal(dos.total, 15000, "1 + 1 anotadas por separado = un combo");
+      const tres = (await anotar(cajero, id, { ProductoId: prod, Cantidad: 1 })).body.data;
+      assert.equal(tres.total, 23000, "un combo + una suelta");
+      const lista = (await llamar(ctrl.listar, req(cajero))).body.data.find((c) => c.CuentaAbiertaId === id);
+      assert.equal(lista.total, 23000, "la lista muestra el mismo total");
     });
 
     test("cuenta inexistente: 404", async () => {

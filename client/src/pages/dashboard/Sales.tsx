@@ -79,6 +79,9 @@ export default function Sales() {
       // Línea traída de una cuenta abierta: precio por unidad anotado, que
       // manda sobre el de lista, el mayorista y el combo.
       precioFijo?: number;
+      // Línea traída de una cuenta abierta (con o sin precioFijo: las que
+      // llegan al combo van sin él para que el combo se cobre como siempre).
+      deCuenta?: boolean;
     }[]
   >([]);
   const [busqueda, setBusqueda] = useState("");
@@ -195,7 +198,7 @@ export default function Sales() {
     const st = location.state as CobroCuentaState | null;
     if (!st?.cuentaAbierta) return;
     navigate(location.pathname, { replace: true, state: null });
-    cargarCuentaEnCarrito(st.cuentaAbierta, st.credito, false);
+    void cargarCuentaEnCarrito(st.cuentaAbierta, st.credito, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -204,24 +207,33 @@ export default function Sales() {
    * ya estaba cargada y cambió (alguien anotó o quitó); se conserva el
    * cliente que el cajero ya eligió y no se vuelve a pedir.
    */
-  const cargarCuentaEnCarrito = (c: CuentaAbierta, credito: boolean, recarga: boolean) => {
+  const cargarCuentaEnCarrito = async (c: CuentaAbierta, credito: boolean, recarga: boolean) => {
     const vigentes = c.items.filter((i) => i.CuentaAbiertaItemAnulado === "N");
+    // Los combos se traen acá: al llegar desde Cobrar, la lista del montaje
+    // puede no haber llegado todavía y el combo no se aplicaría.
+    const listaCombos: Combo[] = await getCombos(1, 200)
+      .then((d) => d.data || [])
+      .catch(() => combos);
+    setCombos(listaCombos);
+    // Mismo producto al mismo precio en una sola línea, con su combo como en
+    // la tarjeta y en el total de la cuenta (utils/cuentasAbiertasLineas).
+    const grupos = agruparLineas(vigentes, listaCombos);
     setCuentaCobro({
       id: c.CuentaAbiertaId,
       nombre: c.CuentaAbiertaNombre,
       credito: credito,
       itemIds: vigentes.map((i) => i.CuentaAbiertaItemId),
-      anotado: vigentes.map((i) => ({
-        productoId: Number(i.ProductoId),
-        nombre: i.ProductoNombre || `Producto ${i.ProductoId}`,
-        cantidad: Number(i.CuentaAbiertaItemCantidad),
-        total: Number(i.CuentaAbiertaItemPrecio) * Number(i.CuentaAbiertaItemCantidad),
+      anotado: grupos.map((g) => ({
+        productoId: g.productoId,
+        nombre: g.nombre,
+        cantidad: g.cantidad,
+        total: g.total,
       })),
     });
     // Mismo producto al mismo precio, en una sola línea del carrito
     // ("1 × MUNICH" + "3 × MUNICH" → 4); itemIds lleva igual todas.
     setCarrito(
-      agruparLineas(vigentes)
+      grupos
         .map((g, idx) => {
           const precio = g.precio;
           const servicio = Number(g.ultimo.ProductoServicio) === 1;
@@ -241,7 +253,9 @@ export default function Sales() {
             // el cajero puede seguir corrigiendo como siempre.
             servicio,
             precioServicio: servicio ? precio : 0,
-            ...(servicio ? {} : { precioFijo: precio }),
+            deCuenta: true,
+            // Con combo, sin precio fijo: el POS cobra el combo y lo marca en la venta.
+            ...(servicio || g.combo ? {} : { precioFijo: precio }),
           };
         }),
     );
@@ -277,7 +291,7 @@ export default function Sales() {
         navigate("/cuentas-abiertas");
         return;
       }
-      cargarCuentaEnCarrito(c, credito, true);
+      await cargarCuentaEnCarrito(c, credito, true);
       Swal.fire({
         icon: "success",
         title: "Cuenta recargada",
@@ -1310,7 +1324,7 @@ export default function Sales() {
                         </div>
                         {/* El check "Caja" no aplica a servicios (cancha/pelota) ni a
                             líneas de una cuenta abierta (su precio anotado es por unidad). */}
-                        {!p.servicio && p.precioFijo === undefined && (
+                        {!p.servicio && p.precioFijo === undefined && !p.deCuenta && (
                           <div className="flex items-center mt-1">
                             <input
                               type="checkbox"

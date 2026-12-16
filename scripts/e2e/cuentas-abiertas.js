@@ -409,8 +409,10 @@ const q = (sql, p) => new Promise((res, rej) => db.query(sql, p || [], (e, r) =>
     await mF.getByRole("button", { name: "Listo" }).click();
     await pausa(300);
     const tF = tarjeta("E2E Fede");
-    chequear("F: la tarjeta junta 1 + 3 en '4 × MUNICH' por 32.000",
-      (await tF.getByText(`4 × ${munich}`, { exact: true }).count()) === 1 && (await tF.getByText("32.000", { exact: true }).count()) >= 1);
+    // COMBO MUNICH: 2 por 15.000, así que 4 sueltas son 2 combos.
+    chequear("F: la tarjeta junta 1 + 3 en '4 × MUNICH' a precio de combo (30.000)",
+      (await tF.getByText(`4 × ${munich}`).count()) === 1 && (await tF.getByText("(combo)").count()) === 1 &&
+      (await tF.getByText("30.000", { exact: true }).count()) >= 1);
     chequear("F: la ✕ dice que quita la última anotación", (await tF.getByRole("button", { name: `Quitar la última anotación: 3 × ${munich}` }).count()) === 1);
     await shot("F1-agrupada.png");
     await caja.fill("E2E Fede");
@@ -429,13 +431,15 @@ const q = (sql, p) => new Promise((res, rej) => db.query(sql, p || [], (e, r) =>
     await pausa(500);
     await p.locator("#efectivo-input").click();
     await pausa(200);
-    await p.locator("#efectivo-input").pressSequentially("32000", { delay: 60 });
+    await p.locator("#efectivo-input").pressSequentially("30000", { delay: 60 });
     await pausa(300);
     await p.getByRole("button", { name: "Facturar" }).click();
     await p.waitForURL(/\/cuentas-abiertas$/, { timeout: 10000 });
     const cF = await cuentaEnBase("E2E Fede");
     const vF = (await q("SELECT Total FROM venta WHERE VentaId = ?", [cF.VentaId]))[0];
-    chequear("F: cobrar desde Anotar cierra la cuenta por 32.000", cF.CuentaAbiertaEstado === "C" && Number(vF.Total) === 32000);
+    chequear("F: cobrar desde Anotar cierra la cuenta por 30.000 (dos combos)", cF.CuentaAbiertaEstado === "C" && Number(vF.Total) === 30000);
+    const lF = await q("SELECT VentaProductoCantidad c, VentaProductoPrecioTotal t FROM ventaproducto WHERE VentaId = ?", [cF.VentaId]);
+    chequear("F: la venta tiene 4 Munich por 30.000", lF.length === 1 && Number(lF[0].c) === 4 && Number(lF[0].t) === 30000);
 
     // ================= G) Historial de cerradas =================
     await p.getByRole("tab", { name: "Cerradas" }).click();
