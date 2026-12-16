@@ -123,6 +123,25 @@ export default function CuentasAbiertasPage() {
   const [anulando, setAnulando] = useState<CuentaAbierta | null>(null);
   // "Cerradas": historial del día para revisar lo que se cobró o anuló.
   const [vista, setVista] = useState<"abiertas" | "cerradas">("abiertas");
+  const yaCargoRef = useRef(false);
+  // La caja toma el foco al entrar y al volver a "Abiertas" con el mouse;
+  // no cuando se recorren las pestañas con las flechas (les robaría el foco).
+  const enfocarCajaRef = useRef(true);
+  useEffect(() => {
+    if (vista === "abiertas" && enfocarCajaRef.current) cajaRef.current?.focus();
+    enfocarCajaRef.current = true;
+  }, [vista]);
+  const tabsRef = useRef<HTMLDivElement>(null);
+  /** Flechas izquierda/derecha en las pestañas (patrón de pestañas accesible). */
+  const teclaEnPestanas = (e: React.KeyboardEvent) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight" && e.key !== "Home" && e.key !== "End") return;
+    e.preventDefault();
+    const otra =
+      e.key === "Home" ? "abiertas" : e.key === "End" ? "cerradas" : vista === "abiertas" ? "cerradas" : "abiertas";
+    enfocarCajaRef.current = false;
+    setVista(otra);
+    tabsRef.current?.querySelector<HTMLButtonElement>(`[data-vista="${otra}"]`)?.focus();
+  };
   // Un usuario sin local asignado (admin, local "TODOS") elige de qué local
   // ver y abrir cuentas; la API se lo exige. Los demás usan el suyo.
   const localPropio = Number(user?.LocalId) || 0;
@@ -152,6 +171,7 @@ export default function CuentasAbiertasPage() {
 
   const elegirLocal = (id: number) => {
     localStorage.setItem(CLAVE_LOCAL, String(id));
+    yaCargoRef.current = false; // otro local: mostrar "Cargando…", no las del anterior
     setLocalElegido(id);
     setTexto("");
   };
@@ -178,12 +198,24 @@ export default function CuentasAbiertasPage() {
   }, [localId]);
 
   useEffect(() => {
-    if (!puedeLeer) return;
-    cargar();
-    // Otros cajeros pueden estar anotando: refresco periódico.
-    const t = setInterval(() => cargar(true), REFRESCO_MS);
-    return () => clearInterval(t);
-  }, [cargar, puedeLeer]);
+    if (!puedeLeer || vista !== "abiertas") return;
+    // La primera vez con "Cargando…"; al volver a la pestaña, sin parpadeo.
+    cargar(yaCargoRef.current);
+    yaCargoRef.current = true;
+    // Otros cajeros pueden estar anotando: refresco periódico, sólo mientras
+    // se ven las abiertas y la pestaña del navegador está a la vista.
+    const t = setInterval(() => {
+      if (!document.hidden) cargar(true);
+    }, REFRESCO_MS);
+    const alVolver = () => {
+      if (!document.hidden) cargar(true);
+    };
+    document.addEventListener("visibilitychange", alVolver);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", alVolver);
+    };
+  }, [cargar, puedeLeer, vista]);
 
   /**
    * Reemplaza una cuenta en la lista con la versión que devolvió la API. Esa
@@ -332,7 +364,13 @@ export default function CuentasAbiertasPage() {
         </div>
       </div>
 
-      <div role="tablist" aria-label="Ver cuentas" className="flex gap-1 border-b border-border">
+      <div
+        ref={tabsRef}
+        role="tablist"
+        aria-label="Ver cuentas"
+        onKeyDown={teclaEnPestanas}
+        className="flex gap-1 border-b border-border"
+      >
         {(
           [
             ["abiertas", "Abiertas"],
@@ -343,7 +381,9 @@ export default function CuentasAbiertasPage() {
             key={v}
             type="button"
             role="tab"
+            data-vista={v}
             aria-selected={vista === v}
+            tabIndex={vista === v ? 0 : -1}
             onClick={() => setVista(v)}
             className={`-mb-px border-b-2 px-3 py-1.5 text-sm font-medium ${
               vista === v ? "border-brand-600 text-brand-700" : "border-transparent text-text-muted hover:text-text"
@@ -363,7 +403,6 @@ export default function CuentasAbiertasPage() {
               <div className="min-w-[16rem] flex-1">
                 <TextInput
                   ref={cajaRef}
-                  autoFocus
                   leftIcon={MagnifyingGlassIcon}
                   placeholder={puedeCrear ? "Nombre o apodo: busca la cuenta o la abre (ej.: Nino)" : "Buscar cuenta…"}
                   value={texto}

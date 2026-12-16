@@ -87,6 +87,8 @@ const q = (sql, p) => new Promise((res, rej) => db.query(sql, p || [], (e, r) =>
     // ================= A) Cobrar =================
     await p.goto(FRONT + "/cuentas-abiertas");
     await p.getByRole("heading", { name: "Cuentas abiertas", exact: true }).waitFor();
+    await pausa(300);
+    chequear("al entrar, la caja tiene el foco", await p.getByLabel("Buscar o abrir cuenta").evaluate((el) => el === document.activeElement));
     await p.getByLabel("Buscar o abrir cuenta").fill("E2E Nino");
     await p.getByText("Enter: abrir la cuenta “E2E Nino”").waitFor();
     await p.getByLabel("Buscar o abrir cuenta").press("Enter");
@@ -460,8 +462,17 @@ const q = (sql, p) => new Promise((res, rej) => db.query(sql, p || [], (e, r) =>
     await p.getByText(/No se cerró ninguna cuenta ese día|Ninguna cuenta coincide|Cerrada/).first().waitFor();
     await pausa(500);
     chequear("G: otro día no muestra las de hoy", (await cerrada("E2E Fede").count()) === 0);
+    await p.getByRole("tab", { name: "Cerradas" }).focus();
+    await p.keyboard.press("ArrowLeft");
+    chequear("G: la flecha izquierda pasa a Abiertas con el foco",
+      (await p.getByRole("tab", { name: "Abiertas" }).getAttribute("aria-selected")) === "true" &&
+      (await p.getByRole("tab", { name: "Abiertas" }).evaluate((el) => el === document.activeElement)));
+    await p.keyboard.press("ArrowRight");
+    chequear("G: la flecha derecha vuelve a Cerradas", (await p.getByRole("tab", { name: "Cerradas" }).getAttribute("aria-selected")) === "true");
     await p.getByRole("tab", { name: "Abiertas" }).click();
-    chequear("G: volver a Abiertas muestra la caja", await p.getByLabel("Buscar o abrir cuenta").isVisible());
+    await pausa(300);
+    chequear("G: volver a Abiertas con el mouse muestra la caja con el foco",
+      await p.getByLabel("Buscar o abrir cuenta").evaluate((el) => el === document.activeElement));
 
     // ================= H) Administrador sin local (local "TODOS") =================
     const adm = (await q("SELECT * FROM usuario WHERE UsuarioIsAdmin = 'S' AND COALESCE(LocalId, 0) = 0 AND UsuarioEstado = 'A' ORDER BY UsuarioId LIMIT 1"))[0];
