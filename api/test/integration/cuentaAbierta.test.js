@@ -56,8 +56,9 @@ describe(
       }
       ids.producto = (
         await q(
-          `INSERT INTO producto (ProductoNombre, ProductoPrecioVenta, ProductoServicio, ProductoCantidadCaja)
-           VALUES ('TEST-CTAAB GRIP', 20000, 0, 1)`
+          `INSERT INTO producto (ProductoNombre, ProductoPrecioVenta, ProductoPrecioUnitario,
+              ProductoServicio, ProductoCantidadCaja)
+           VALUES ('TEST-CTAAB GRIP', 240000, 20000, 0, 12)`
         )
       ).insertId;
       ids.cliente = (
@@ -128,7 +129,7 @@ describe(
       assert.equal(n[0].n, 0);
     });
 
-    test("S2: anotar con precio del producto o editado; queda quién anotó", async () => {
+    test("S2: anotar con precio por unidad del producto (como el POS) o editado; queda quién anotó", async () => {
       const id = (await abrir(cajero, { Nombre: "TEST-CTAAB Oscar" })).body.data.CuentaAbiertaId;
       let r = await anotar(cajero, id, { ProductoId: ids.producto, Cantidad: 2 });
       assert.equal(r.status, 201);

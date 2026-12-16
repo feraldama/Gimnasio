@@ -142,11 +142,14 @@ async function agregarItem(cuentaId, { productoId, cantidad, precio, usuarioId }
   return enTransaccion(async (conn) => {
     await bloquearAbierta(conn, cuentaId);
     const [prods] = await conn.query(
-      "SELECT ProductoId, ProductoPrecioVenta FROM producto WHERE ProductoId = ?",
+      "SELECT ProductoId, ProductoPrecioUnitario, ProductoPrecioVenta FROM producto WHERE ProductoId = ?",
       [productoId]
     );
     if (!prods[0]) throw fallo(400, "El producto no existe");
-    const precioFinal = precio === null ? Number(prods[0].ProductoPrecioVenta) || 0 : precio;
+    // Precio por unidad, como el POS (ProductoPrecioVenta es el de la caja).
+    const sugerido =
+      Number(prods[0].ProductoPrecioUnitario) || Number(prods[0].ProductoPrecioVenta) || 0;
+    const precioFinal = precio === null ? sugerido : precio;
     const r = await conn.query(
       `INSERT INTO cuentaabiertaitem (CuentaAbiertaId, ProductoId, CuentaAbiertaItemCantidad,
           CuentaAbiertaItemPrecio, UsuarioId)
