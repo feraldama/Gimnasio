@@ -517,6 +517,29 @@ const q = (sql, p) => new Promise((res, rej) => db.query(sql, p || [], (e, r) =>
       chequear("H: sin error 'Indicá el local'", (await pa.getByText("Indicá el local").count()) === 0);
       await ctxA.close();
     }
+    // ================= I) Cuentas de días anteriores =================
+    const iOlga = await Cuenta.crear({ nombre: "E2E Olga", localId: user.LocalId, usuarioId: USUARIO });
+    await Cuenta.agregarItem(iOlga, { productoId: 7, cantidad: 1, precio: 15000, usuarioId: USUARIO });
+    const iUli = await Cuenta.crear({ nombre: "E2E Ulises", localId: user.LocalId, usuarioId: USUARIO });
+    await Cuenta.agregarItem(iUli, { productoId: 7, cantidad: 1, precio: 8000, usuarioId: USUARIO });
+    await Cuenta.crear({ nombre: "E2E Hoy", localId: user.LocalId, usuarioId: USUARIO });
+    await q("UPDATE cuentaabierta SET CuentaAbiertaFecha = CuentaAbiertaFecha - INTERVAL '3 days' WHERE CuentaAbiertaId = ?", [iOlga]);
+    await q("UPDATE cuentaabierta SET CuentaAbiertaFecha = CuentaAbiertaFecha - INTERVAL '1 day' WHERE CuentaAbiertaId = ?", [iUli]);
+    await p.goto(FRONT + "/cuentas-abiertas");
+    await p.getByRole("button", { name: "E2E Hoy", exact: true }).waitFor();
+    const nombres = await p.locator("div.rounded-lg.border button.group").allTextContents();
+    chequear("I: las de días anteriores van primero, la más vieja arriba",
+      nombres[0]?.trim() === "E2E Olga" && nombres[1]?.trim() === "E2E Ulises");
+    chequear("I: etiqueta 'Abierta hace 3 días'", (await tarjeta("E2E Olga").getByText("Abierta hace 3 días").count()) === 1);
+    chequear("I: etiqueta 'Abierta ayer'", (await tarjeta("E2E Ulises").getByText("Abierta ayer").count()) === 1);
+    chequear("I: la de hoy no tiene etiqueta", (await tarjeta("E2E Hoy").getByText(/Abierta (ayer|hace)/).count()) === 0);
+    const avisoViejas = p.getByText(/cuentas de días anteriores sin cobrar/);
+    chequear("I: aviso arriba con cantidad y total",
+      (await avisoViejas.count()) === 1 && /2 cuentas de días anteriores sin cobrar · Gs\.\s*23\.000/.test(await avisoViejas.textContent()));
+    await shot("I-dias-anteriores.png");
+    await p.getByRole("tab", { name: "Cerradas" }).click();
+    chequear("I: el aviso no se muestra en Cerradas", (await p.getByText(/días anteriores sin cobrar/).count()) === 0);
+
     chequear("sin excepciones en la página", errores.length === 0);
     if (errores.length) console.log(errores);
   } catch (e) {

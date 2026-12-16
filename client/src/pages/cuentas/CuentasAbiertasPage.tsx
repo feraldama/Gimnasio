@@ -5,6 +5,7 @@ import {
   ArrowPathIcon,
   BanknotesIcon,
   ClipboardDocumentListIcon,
+  ClockIcon,
   MagnifyingGlassIcon,
   PencilSquareIcon,
   PlusIcon,
@@ -47,7 +48,13 @@ import {
   separarCantidad,
 } from "../../utils/cuentasAbiertasBusqueda";
 import { agruparLineas } from "../../utils/cuentasAbiertasLineas";
-import { diaLocal, resumenCerradas } from "../../utils/cuentasAbiertasHistorial";
+import {
+  antiguedad,
+  diaLocal,
+  ordenarPorAntiguedad,
+  resumenCerradas,
+  resumenDiasAnteriores,
+} from "../../utils/cuentasAbiertasHistorial";
 
 /**
  * Cuentas abiertas: el "cuaderno" de torneos en el sistema.
@@ -308,7 +315,9 @@ export default function CuentasAbiertasPage() {
     navigate("/ventas", { state });
   };
 
-  const visibles = filtrarCuentas(texto, cuentas);
+  // Las de días anteriores primero: son las que hay que reclamar.
+  const visibles = filtrarCuentas(texto, ordenarPorAntiguedad(cuentas));
+  const anteriores = resumenDiasAnteriores(cuentas);
   const decision = decidirCuenta(texto, cuentas);
   const nombreNuevo = texto.trim().replace(/\s+/g, " ");
 
@@ -337,6 +346,13 @@ export default function CuentasAbiertasPage() {
             {cuentas.length} {cuentas.length === 1 ? "cuenta" : "cuentas"} sin cobrar · Gs.{" "}
             <span className="font-num">{formatMiles(totalGeneral)}</span>
           </p>
+          {vista === "abiertas" && anteriores.cantidad > 0 && (
+            <p className="mt-1 inline-flex items-center gap-1.5 rounded-md bg-warning-50 px-2 py-1 text-sm font-medium text-warning-700">
+              <ClockIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
+              {anteriores.cantidad} {anteriores.cantidad === 1 ? "cuenta" : "cuentas"} de días anteriores sin cobrar · Gs.{" "}
+              <span className="font-num">{formatMiles(anteriores.total)}</span>
+            </p>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {!localPropio && locales.length > 0 && (
@@ -665,8 +681,11 @@ function TarjetaCuenta({
   onAnular: () => void;
   onCobrar: (credito: boolean) => void;
 }) {
+  const vieja = antiguedad(c.CuentaAbiertaFecha);
   return (
-    <div className="flex flex-col rounded-lg border border-border bg-surface shadow-sm">
+    <div
+      className={`flex flex-col rounded-lg border bg-surface shadow-sm ${vieja.texto ? "border-warning-500" : "border-border"}`}
+    >
       <div className="flex items-start justify-between gap-2 border-b border-border p-3">
         <div className="min-w-0">
           <button
@@ -690,6 +709,12 @@ function TarjetaCuenta({
             )}
             Abierta {hora(c.CuentaAbiertaFecha)} por {c.UsuarioId}
           </div>
+          {vieja.texto && (
+            <span className="mt-1 inline-flex items-center gap-1 rounded bg-warning-50 px-1.5 py-0.5 text-xs font-semibold text-warning-700">
+              <ClockIcon className="h-3.5 w-3.5" aria-hidden="true" />
+              {vieja.texto}
+            </span>
+          )}
         </div>
         <div className="text-right">
           <div className="font-num text-xl font-bold text-text-strong">{formatMiles(c.total)}</div>

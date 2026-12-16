@@ -28,3 +28,39 @@ test("el día es el de la hora local, no el de UTC", () => {
   assert.equal(diaLocal(new Date(2026, 11, 16, 23, 30)), "2026-12-16");
   assert.equal(diaLocal(new Date(2026, 0, 5, 0, 5)), "2026-01-05");
 });
+
+// ---- Cuentas abiertas de días anteriores ("reclamarles al día siguiente") ----
+import { antiguedad, ordenarPorAntiguedad, resumenDiasAnteriores } from "../src/utils/cuentasAbiertasHistorial.ts";
+
+const hoy = new Date(2026, 11, 16, 10, 0);
+const iso = (d: Date) => d.toISOString();
+
+test("antigüedad: días calendario desde que se abrió, con su texto", () => {
+  assert.deepEqual(antiguedad(iso(new Date(2026, 11, 16, 0, 5)), hoy), { dias: 0, texto: null });
+  // Abierta anoche a las 23:50: ya es de ayer aunque hayan pasado 10 horas.
+  assert.deepEqual(antiguedad(iso(new Date(2026, 11, 15, 23, 50)), hoy), { dias: 1, texto: "Abierta ayer" });
+  assert.deepEqual(antiguedad(iso(new Date(2026, 11, 13, 12, 0)), hoy), { dias: 3, texto: "Abierta hace 3 días" });
+  assert.deepEqual(antiguedad("no es fecha", hoy), { dias: 0, texto: null });
+});
+
+const cta = (id: number, fecha: Date, total: number) => ({ CuentaAbiertaId: id, CuentaAbiertaFecha: iso(fecha), total });
+
+test("las de días anteriores van primero (la más vieja arriba); las de hoy, en el orden de siempre", () => {
+  const lista = [
+    cta(10, new Date(2026, 11, 16, 9), 1),
+    cta(4, new Date(2026, 11, 15, 20), 1),
+    cta(11, new Date(2026, 11, 16, 9, 30), 1),
+    cta(2, new Date(2026, 11, 12, 18), 1),
+    cta(5, new Date(2026, 11, 15, 21), 1),
+  ];
+  assert.deepEqual(ordenarPorAntiguedad(lista, hoy).map((c) => c.CuentaAbiertaId), [2, 4, 5, 10, 11]);
+  assert.deepEqual(lista.map((c) => c.CuentaAbiertaId), [10, 4, 11, 2, 5], "no cambia la lista original");
+});
+
+test("resumen de las de días anteriores: cantidad y total", () => {
+  assert.deepEqual(
+    resumenDiasAnteriores([cta(1, new Date(2026, 11, 14), 30000), cta(2, new Date(2026, 11, 15), "8000" as unknown as number), cta(3, new Date(2026, 11, 16), 99)], hoy),
+    { cantidad: 2, total: 38000 },
+  );
+  assert.deepEqual(resumenDiasAnteriores([cta(3, new Date(2026, 11, 16), 99)], hoy), { cantidad: 0, total: 0 });
+});
