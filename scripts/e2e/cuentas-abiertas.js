@@ -1,0 +1,425 @@
+// E2E de Cuentas abiertas (odd/tasks/cuentas-abiertas.md) contra una copia
+// local de producción, con el usuario "vendedor" (perfil VENDEDOR, local 1,
+// caja 3) y sus permisos reales. Ver scripts/e2e/README.md.
+//   A) abrir por la caja, anotar combo + grip + cancha a mano, quitar, detalle,
+//      Cobrar en el POS en efectivo.
+//   B) Pasar a su cuenta: sin cliente avisa; con cliente queda a crédito.
+//   C) alguien anota mientras se cobra: el cobro se rechaza; recargada se cobra.
+//   D) el carrito no coincide con lo anotado: aviso, Volver / Cobrar igual.
+//   E) caja única, "Más usados", "3" + botón, "2 grip", cancha a mano, nombre
+//      repetido.
+//   F) Deshacer, líneas agrupadas en la tarjeta y el POS, cobrar desde Anotar.
+// Deja la base como estaba (ventas, caja, stock, cuentas "E2E ...").
+// Uso: node scripts/e2e/cuentas-abiertas.js <dir-api> <dir-salida-capturas>
+// Variables: E2E_FRONT (default http://localhost:3006), E2E_CHROMIUM (ruta a un
+// Chromium; sin ella usa el de Playwright).
+const path = require("path");
+const fs = require("fs");
+const API_DIR = path.resolve(process.argv[2] || "api");
+const OUT = path.resolve(process.argv[3] || path.join(require("os").tmpdir(), "e2e-cuentas-abiertas"));
+const req = (m) => require(path.join(API_DIR, "node_modules", m));
+req("dotenv").config({ path: path.join(API_DIR, ".env") });
+const jwt = req("jsonwebtoken");
+const { chromium } = require("playwright");
+const db = require(path.join(API_DIR, "config/db"));
+const Registro = require(path.join(API_DIR, "models/registrodiariocaja.model"));
+const Cuenta = require(path.join(API_DIR, "models/cuentaAbierta.model"));
+const FRONT = process.env.E2E_FRONT || "http://localhost:3006";
+const CAJA = 3;
+const USUARIO = "vendedor";
+const pausa = (ms) => new Promise((r) => setTimeout(r, ms));
+const q = (sql, p) => new Promise((res, rej) => db.query(sql, p || [], (e, r) => (e ? rej(e) : res(r))));
+
+(async () => {
+  fs.mkdirSync(OUT, { recursive: true });
+  const ok = [];
+  const chequear = (n, c) => { ok.push([n, !!c]); console.log(`${c ? "OK  " : "FALLA"} ${n}`); };
+
+  // ---- estado previo para restaurar ----
+  const maxReg = Number((await q("SELECT COALESCE(MAX(RegistroDiarioCajaId),0) AS m FROM registrodiariocaja"))[0].m);
+  const maxVenta = Number((await q("SELECT COALESCE(MAX(VentaId),0) AS m FROM venta"))[0].m);
+  const cajaAntes = (await q("SELECT CajaMonto AS m FROM caja WHERE CajaId = ?", [CAJA]))[0].m;
+  const prods = await q("SELECT ProductoId, ProductoStock, ProductoStockUnitario FROM producto WHERE ProductoId IN (1, 7, 78)");
+  const almacen = await q("SELECT ProductoId, AlmacenId, ProductoAlmacenStock, ProductoAlmacenStockUnitario FROM productoalmacen WHERE ProductoId IN (1, 7, 78)");
+
+  await Registro.aperturaCierreTransaccional({ esApertura: true, cajaId: CAJA, monto: 0, usuarioId: USUARIO, cajaDescripcion: "CAJA VENDEDOR" });
+
+  const u = (await q("SELECT * FROM usuario WHERE UsuarioId = ?", [USUARIO]))[0];
+  const user = { id: u.UsuarioId, email: u.UsuarioCorreo, nombre: u.UsuarioNombre, isAdmin: u.UsuarioIsAdmin, estado: u.UsuarioEstado, LocalId: u.LocalId };
+  const permisos = {};
+  for (const m of await q(
+    `SELECT pm.MenuId, MAX(pm.puedeCrear) c, MAX(pm.puedeEditar) e, MAX(pm.puedeEliminar) d, MAX(pm.puedeLeer) l
+       FROM perfilmenu pm JOIN usuarioperfil up ON up.PerfilId = pm.PerfilId
+      WHERE up.UsuarioId = ? GROUP BY pm.MenuId`, [USUARIO]))
+    permisos[m.MenuId] = { crear: !!Number(m.c), editar: !!Number(m.e), eliminar: !!Number(m.d), leer: !!Number(m.l) };
+  chequear("el perfil VENDEDOR tiene CUENTASABIERTAS", permisos.CUENTASABIERTAS?.leer && permisos.CUENTASABIERTAS?.eliminar);
+  const token = jwt.sign({ id: user.id, email: user.email, isAdmin: user.isAdmin, estado: user.estado, LocalId: user.LocalId }, process.env.JWT_SECRET, { expiresIn: "1h" });
+
+  const browser = await chromium.launch({
+    ...(process.env.E2E_CHROMIUM ? { executablePath: process.env.E2E_CHROMIUM } : {}),
+  });
+  const ctx = await browser.newContext({ viewport: { width: 1366, height: 900 } });
+  await ctx.addInitScript(([t, us, p]) => {
+    localStorage.setItem("token", t); localStorage.setItem("user", us); localStorage.setItem("permisos", p);
+  }, [token, JSON.stringify(user), JSON.stringify(permisos)]);
+  const p = await ctx.newPage();
+  const errores = [];
+  p.on("pageerror", (e) => errores.push(e.message));
+  const shot = (n) => p.screenshot({ path: path.join(OUT, n), fullPage: true });
+  const tarjeta = (nombre) => p.locator("div.rounded-lg.border", { has: p.getByRole("button", { name: nombre, exact: true }) });
+  const cuentaEnBase = async (nombre) => (await q("SELECT * FROM cuentaabierta WHERE CuentaAbiertaNombre = ?", [nombre]))[0];
+
+  try {
+    // ================= A) Cobrar =================
+    await p.goto(FRONT + "/cuentas-abiertas");
+    await p.getByRole("heading", { name: "Cuentas abiertas", exact: true }).waitFor();
+    await p.getByLabel("Buscar o abrir cuenta").fill("E2E Nino");
+    await p.getByText("Enter: abrir la cuenta “E2E Nino”").waitFor();
+    await p.getByLabel("Buscar o abrir cuenta").press("Enter");
+    const modal = p.getByRole("dialog");
+    await modal.getByText("Anotar en la cuenta de E2E Nino").waitFor();
+    chequear("abrir cuenta abre el modal de anotar", true);
+
+    await modal.getByRole("button", { name: /COMBO MUNICH/ }).click();
+    await modal.getByText(/Anotado: 1 × COMBO MUNICH/).waitFor();
+    chequear("combo anotado con un toque", true);
+
+    const buscar = modal.getByLabel("Buscar producto");
+    await buscar.fill("grip");
+    await pausa(300);
+    await buscar.press("Enter");
+    await modal.getByText("GRIP X UNID").waitFor();
+    chequear("precio sugerido del grip = 20000", (await modal.getByLabel("Precio por unidad (Gs.)").inputValue()) === "20000");
+    await modal.getByRole("button", { name: "Anotar", exact: true }).click();
+    await modal.getByText("Anotado: 1 × GRIP X UNID").waitFor();
+
+    await modal.getByLabel("Buscar producto").fill("cancha");
+    await pausa(300);
+    await modal.getByLabel("Buscar producto").press("Enter");
+    const precio = modal.getByLabel("Precio por unidad (Gs.)");
+    chequear("cancha sin precio sugerido", (await precio.inputValue()) === "");
+    chequear("sin precio no deja anotar", await modal.getByRole("button", { name: "Anotar", exact: true }).isDisabled());
+    await precio.fill("30000");
+    await shot("A1-anotar.png");
+    await modal.getByRole("button", { name: "Anotar", exact: true }).click();
+    await modal.getByText("Anotado: 1 × CANCHA").waitFor();
+    await modal.getByRole("button", { name: "Listo" }).click();
+
+    const t = tarjeta("E2E Nino");
+    chequear("tarjeta con total 65.000", (await t.getByText("65.000", { exact: true }).count()) === 1);
+    await shot("A2-tarjeta.png");
+
+    await t.getByRole("button", { name: "Quitar 1 × GRIP X UNID" }).click();
+    await p.getByRole("button", { name: "Quitar", exact: true }).click();
+    await pausa(800);
+    chequear("quitar el grip baja el total a 45.000", (await t.getByText("45.000", { exact: true }).count()) === 1);
+
+    await t.getByRole("button", { name: "Ver detalle" }).click();
+    await p.getByRole("dialog").getByText(/Quitó vendedor/).waitFor();
+    chequear("el detalle muestra la línea quitada y quién", true);
+    await shot("A3-detalle.png");
+    await p.getByRole("dialog").getByRole("button", { name: "Cerrar" }).click();
+
+    await t.getByRole("button", { name: "Cobrar", exact: true }).click();
+    await p.waitForURL(/\/ventas$/);
+    await p.getByText("la cuenta de").first().waitFor();
+    chequear("el POS muestra el aviso de cobro", (await p.getByText(/Cobrando la cuenta de/).count()) === 1);
+    chequear("carrito con MUNICH y CANCHA", (await p.getByText("MUNICH ORIGINAL 3/4").count()) >= 1 && (await p.getByText("CANCHA", { exact: true }).count()) >= 1);
+    await pausa(1500);
+    await shot("A4-pos.png");
+
+    await p.getByRole("button", { name: "Pagar", exact: true }).click();
+    const efectivo = p.locator("#efectivo-input");
+    await efectivo.click();
+    await pausa(200);
+    await efectivo.pressSequentially("45000", { delay: 60 });
+    await pausa(300);
+    await shot("A5-pago.png");
+    await p.getByRole("button", { name: "Facturar" }).click();
+    await p.waitForURL(/\/cuentas-abiertas$/, { timeout: 10000 });
+    chequear("después de cobrar vuelve a cuentas abiertas", true);
+    await pausa(1000);
+    chequear("la cuenta ya no está en la lista", (await p.getByRole("button", { name: "E2E Nino", exact: true }).count()) === 0);
+
+    const a = await cuentaEnBase("E2E Nino");
+    chequear("base: cuenta cobrada con venta", a.CuentaAbiertaEstado === "C" && a.VentaId > maxVenta);
+    const vA = (await q("SELECT VentaTipo, Total FROM venta WHERE VentaId = ?", [a.VentaId]))[0];
+    chequear("base: venta contado por 45.000", vA.VentaTipo === "CO" && Number(vA.Total) === 45000);
+    const lineas = await q("SELECT ProductoId, VentaProductoCantidad c, VentaProductoPrecioTotal t FROM ventaproducto WHERE VentaId = ? ORDER BY ProductoId", [a.VentaId]);
+    chequear("base: líneas = cancha 30.000 + 2 munich 15.000", JSON.stringify(lineas.map((l) => [l.ProductoId, Number(l.c), Number(l.t)])) === JSON.stringify([[1, 1, 30000], [7, 2, 15000]]));
+
+    // ================= B) Pasar a su cuenta =================
+    await p.getByLabel("Buscar o abrir cuenta").fill("E2E Gary");
+    await p.getByRole("button", { name: "Abrir cuenta “E2E Gary”" }).click();
+    const m2 = p.getByRole("dialog");
+    await m2.getByLabel("Buscar producto").fill("grip");
+    await pausa(300);
+    await m2.getByLabel("Buscar producto").press("Enter");
+    await m2.getByRole("button", { name: "Anotar", exact: true }).click();
+    await m2.getByText("Anotado: 1 × GRIP X UNID").waitFor();
+    await m2.getByRole("button", { name: "Listo" }).click();
+
+    await tarjeta("E2E Gary").getByRole("button", { name: "Pasar a su cuenta" }).click();
+    await p.waitForURL(/\/ventas$/);
+    await p.getByText(/Pasando a crédito la cuenta de/).waitFor();
+    chequear("pasar a su cuenta abre la elección de cliente", (await p.getByPlaceholder("Buscar").count()) >= 1);
+    await shot("B1-cliente.png");
+    await p.locator('[aria-labelledby="cliente-modal-title"]').getByRole("button", { name: "Cerrar" }).click();
+
+    const pagarCredito = async () => {
+      await p.getByRole("button", { name: "Pagar", exact: true }).click();
+      await p.locator('label:has-text("Cuenta de cliente:") + input').click();
+      await pausa(300);
+      await p.getByRole("button", { name: "Facturar" }).click();
+    };
+    await pagarCredito();
+    await p.getByRole("heading", { name: "Elegí el cliente" }).waitFor();
+    chequear("sin cliente avisa y no factura", (await cuentaEnBase("E2E Gary")).CuentaAbiertaEstado === "A");
+    await shot("B2-aviso.png");
+    await p.locator(".swal2-confirm").click();
+    const mc = p.locator('[aria-labelledby="cliente-modal-title"]');
+    await mc.getByLabel("Nombre").fill("MODESTO");
+    await pausa(800);
+    await mc.locator("tbody tr", { hasText: "MODESTO" }).first().click();
+    await pausa(500);
+    await pagarCredito();
+    await p.waitForURL(/\/cuentas-abiertas$/, { timeout: 10000 });
+    const b = await cuentaEnBase("E2E Gary");
+    console.log("DEBUG cuenta B:", b.CuentaAbiertaEstado, b.ClienteId, b.VentaId);
+    console.log("DEBUG venta B:", JSON.stringify((await q("SELECT VentaTipo, Total, ClienteId FROM venta WHERE VentaId = ?", [b.VentaId]))[0]));
+    const cli = (await q("SELECT ClienteNombre FROM clientes WHERE ClienteId = ?", [b.ClienteId]))[0];
+    chequear("base: cuenta pasada a crédito con el cliente elegido (MODESTO)", b.CuentaAbiertaEstado === "R" && Number(b.ClienteId) !== 1 && /MODESTO/.test(cli.ClienteNombre));
+    const vB = (await q("SELECT VentaTipo, Total, ClienteId FROM venta WHERE VentaId = ?", [b.VentaId]))[0];
+    chequear("base: venta a crédito de ese cliente por 20.000", vB.VentaTipo === "CR" && Number(vB.Total) === 20000 && Number(vB.ClienteId) === Number(b.ClienteId));
+    await shot("B3-fin.png");
+
+    // ================= C) Anotan mientras se cobra =================
+    await p.getByLabel("Buscar o abrir cuenta").fill("E2E Oscar");
+    await p.getByLabel("Buscar o abrir cuenta").press("Enter");
+    const m3 = p.getByRole("dialog");
+    await m3.getByLabel("Buscar producto").fill("grip");
+    await pausa(300);
+    await m3.getByLabel("Buscar producto").press("Enter");
+    await m3.getByRole("button", { name: "Anotar", exact: true }).click();
+    await m3.getByText("Anotado: 1 × GRIP X UNID").waitFor();
+    await m3.getByRole("button", { name: "Listo" }).click();
+    await tarjeta("E2E Oscar").getByRole("button", { name: "Cobrar", exact: true }).click();
+    await p.waitForURL(/\/ventas$/);
+    await p.getByText(/Cobrando la cuenta de/).waitFor();
+    await pausa(800);
+    chequear("S9: la línea de la cuenta no muestra la casilla Caja", (await p.locator('label', { hasText: /^Caja$/ }).count()) === 0);
+    // Otro cajero anota una cerveza mientras tanto.
+    const oscar = await cuentaEnBase("E2E Oscar");
+    await Cuenta.agregarItem(oscar.CuentaAbiertaId, { productoId: 7, cantidad: 1, precio: 8000, usuarioId: "Seba" });
+    await p.getByRole("button", { name: "Pagar", exact: true }).click();
+    const ef = p.locator("#efectivo-input");
+    await ef.click();
+    await pausa(200);
+    await ef.pressSequentially("20000", { delay: 60 });
+    await pausa(300);
+    await p.getByRole("button", { name: "Facturar" }).click();
+    await p.getByText(/La cuenta cambió desde que la cargaste/).waitFor();
+    chequear("S7: el cobro se rechaza con el aviso", true);
+    await shot("C1-cambio.png");
+    chequear("S7: sin venta y la cuenta sigue abierta", (await cuentaEnBase("E2E Oscar")).CuentaAbiertaEstado === "A" &&
+      Number((await q("SELECT COUNT(*) AS n FROM venta WHERE VentaId > ? AND VentaUsuario = ?", [maxVenta, USUARIO]))[0].n) === 2);
+    await p.locator(".swal2-confirm").click();
+    await p.getByRole("button", { name: "Volver a cuentas" }).click();
+    await p.waitForURL(/\/cuentas-abiertas$/);
+    await pausa(800);
+    chequear("S7: la tarjeta muestra lo anotado por el otro (28.000)", (await tarjeta("E2E Oscar").getByText("28.000", { exact: true }).count()) === 1);
+    await tarjeta("E2E Oscar").getByRole("button", { name: "Cobrar", exact: true }).click();
+    await p.waitForURL(/\/ventas$/);
+    await pausa(800);
+    await p.getByRole("button", { name: "Pagar", exact: true }).click();
+    await p.locator("#efectivo-input").click();
+    await pausa(200);
+    await p.locator("#efectivo-input").pressSequentially("28000", { delay: 60 });
+    await pausa(300);
+    await p.getByRole("button", { name: "Facturar" }).click();
+    await p.waitForURL(/\/cuentas-abiertas$/, { timeout: 10000 });
+    const c3 = await cuentaEnBase("E2E Oscar");
+    const v3 = (await q("SELECT Total FROM venta WHERE VentaId = ?", [c3.VentaId]))[0];
+    chequear("S7: recargada se cobra completa (28.000)", c3.CuentaAbiertaEstado === "C" && Number(v3.Total) === 28000);
+    // ================= D) El carrito no coincide con lo anotado =================
+    const idD = await Cuenta.crear({ nombre: "E2E Dani", localId: user.LocalId, usuarioId: USUARIO });
+    await Cuenta.agregarItem(idD, { productoId: 78, cantidad: 1, precio: 20000, usuarioId: USUARIO });
+    await Cuenta.agregarItem(idD, { productoId: 7, cantidad: 1, precio: 8000, usuarioId: USUARIO });
+    await p.goto(FRONT + "/cuentas-abiertas");
+    await tarjeta("E2E Dani").getByRole("button", { name: "Cobrar", exact: true }).click();
+    await p.waitForURL(/\/ventas$/);
+    await p.getByText(/Cobrando la cuenta de/).waitFor();
+    await pausa(800);
+    // Sin cambios: "Pagar" va directo al pago, sin aviso.
+    await p.getByRole("button", { name: "Pagar", exact: true }).click();
+    await pausa(500);
+    chequear("D: sin cambios no hay aviso", (await p.getByText("El carrito no coincide con lo anotado").count()) === 0 && (await p.locator("#efectivo-input").count()) === 1);
+    await p.keyboard.press("Escape");
+    await pausa(500);
+    if (await p.locator("#efectivo-input").count()) { await p.getByRole("button", { name: /Cancelar|Cerrar/ }).first().click().catch(() => {}); await pausa(400); }
+    // Saca la cerveza del carrito.
+    const filaCerveza = p.locator("tr", { hasText: /CERVEZA|PILSEN|BRAHMA/i }).first();
+    const nombreCerveza = (await q("SELECT ProductoNombre FROM producto WHERE ProductoId = 7"))[0].ProductoNombre;
+    await p.locator("tr", { hasText: nombreCerveza }).getByText("Eliminar", { exact: true }).click();
+    await pausa(300);
+    await p.getByRole("button", { name: "Pagar", exact: true }).click();
+    await p.getByText("El carrito no coincide con lo anotado").waitFor();
+    const aviso = await p.locator(".swal2-html-container").innerText();
+    console.log("AVISO D:", aviso.replace(/\s+/g, " "));
+    chequear("D: el aviso muestra el producto quitado y los totales", aviso.includes(nombreCerveza) && /1 · Gs\. 8\.000/.test(aviso) && /Total anotado: Gs\. 28\.000/.test(aviso) && /En el carrito: Gs\. 20\.000/.test(aviso));
+    await shot("D1-aviso.png");
+    await p.getByRole("button", { name: "Volver al carrito" }).click();
+    await pausa(400);
+    chequear("D: 'Volver al carrito' no abre el pago", (await p.locator("#efectivo-input").count()) === 0);
+    await p.getByRole("button", { name: "Pagar", exact: true }).click();
+    await p.getByRole("button", { name: "Cobrar igual" }).click();
+    await p.locator("#efectivo-input").waitFor();
+    await pausa(800);
+    await p.locator("#efectivo-input").click();
+    await pausa(200);
+    await p.locator("#efectivo-input").pressSequentially("20000", { delay: 60 });
+    await pausa(300);
+    await p.getByRole("button", { name: "Facturar" }).click();
+    await p.waitForURL(/\/cuentas-abiertas$/, { timeout: 10000 });
+    const cD = await cuentaEnBase("E2E Dani");
+    const vD = (await q("SELECT Total FROM venta WHERE VentaId = ?", [cD.VentaId]))[0];
+    chequear("D: 'Cobrar igual' cierra la cuenta con lo del carrito (20.000)", cD.CuentaAbiertaEstado === "C" && Number(vD.Total) === 20000);
+    void filaCerveza;
+
+    // ================= E) Caja única, más usados y cantidad rápida =================
+    await p.goto(FRONT + "/cuentas-abiertas");
+    await p.getByRole("heading", { name: "Cuentas abiertas", exact: true }).waitFor();
+    const caja = p.getByLabel("Buscar o abrir cuenta");
+    chequear("E: la caja tiene el foco al entrar", await caja.evaluate((el) => el === document.activeElement));
+    await caja.fill("E2E Eva");
+    await caja.press("Enter");
+    const mE = p.getByRole("dialog");
+    await mE.getByText("Anotar en la cuenta de E2E Eva").waitFor();
+    chequear("E: Enter con un nombre nuevo abre la cuenta y Anotar", true);
+    await mE.getByText("Más usados").waitFor();
+    const munich = (await q("SELECT ProductoNombre FROM producto WHERE ProductoId = 7"))[0].ProductoNombre;
+    const botonMunich = mE.getByRole("button", { name: new RegExp("^" + munich.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")) });
+    chequear("E: MUNICH y CANCHA están entre los más usados", (await botonMunich.count()) === 1 && (await mE.getByRole("button", { name: /^CANCHA/ }).count()) === 1);
+    await botonMunich.click();
+    await mE.getByText(`Anotado: 1 × ${munich}`).waitFor();
+    chequear("E: un toque anota 1 al precio del producto", true);
+    const bE = mE.getByLabel("Buscar producto");
+    await bE.fill("3");
+    await mE.getByText(/Cantidad: 3 · tocá un producto/).waitFor();
+    await shot("E0-masusados.png");
+    await botonMunich.click();
+    await mE.getByText(`Anotado: 3 × ${munich}`).waitFor();
+    chequear("E: un número y un toque anota esa cantidad", true);
+    await bE.fill("2 grip");
+    await mE.getByText("Cantidad: 2", { exact: true }).waitFor();
+    await bE.press("Enter");
+    chequear("E: '2 grip' + Enter deja la cantidad en 2", (await mE.getByLabel("Cantidad").inputValue()) === "2");
+    await mE.getByLabel("Precio por unidad (Gs.)").press("Enter");
+    await mE.getByText("Anotado: 2 × GRIP X UNID").waitFor();
+    await mE.getByRole("button", { name: /^CANCHA/ }).click();
+    const precioE = mE.getByLabel("Precio por unidad (Gs.)");
+    const focoPrecio = await p.waitForFunction(
+      () => document.activeElement?.getAttribute("placeholder") === "Monto", null, { timeout: 2000 }
+    ).then(() => true, () => false);
+    chequear("E: CANCHA pide el monto", (await precioE.inputValue()) === "" && focoPrecio);
+    await precioE.fill("50000");
+    await precioE.press("Enter");
+    await mE.getByText("Anotado: 1 × CANCHA").waitFor();
+    const eva = await cuentaEnBase("E2E Eva");
+    const lineasE = await q("SELECT ProductoId AS id, CuentaAbiertaItemCantidad AS c, CuentaAbiertaItemPrecio AS pr FROM cuentaabiertaitem WHERE CuentaAbiertaId = ? ORDER BY CuentaAbiertaItemId", [eva.CuentaAbiertaId]);
+    const precioMunich = Number((await q("SELECT COALESCE(NULLIF(ProductoPrecioUnitario,0), ProductoPrecioVenta) AS p FROM producto WHERE ProductoId = 7"))[0].p);
+    console.log("DEBUG lineas E:", JSON.stringify(lineasE));
+    chequear("E: base: munich 1 y 3, grip 2, cancha 50.000",
+      JSON.stringify(lineasE.map((l) => [Number(l.id), Number(l.c), Number(l.pr)])) ===
+      JSON.stringify([[7, 1, precioMunich], [7, 3, precioMunich], [78, 2, Number(lineasE[2]?.pr)], [1, 1, 50000]]));
+    await mE.getByRole("button", { name: "Listo" }).click();
+    await pausa(300);
+    chequear("E: al cerrar, la caja queda vacía y con el foco", (await caja.inputValue()) === "" && (await caja.evaluate((el) => el === document.activeElement)));
+    await caja.fill("e2e ev");
+    await p.getByText("Enter: anotar en la cuenta de E2E Eva").waitFor();
+    await caja.press("Enter");
+    await mE.getByText("Anotar en la cuenta de E2E Eva").waitFor();
+    chequear("E: Enter con parte del nombre abre Anotar en esa cuenta", true);
+    await mE.getByRole("button", { name: "Listo" }).click();
+    await caja.fill("E2E Eva");
+    await p.getByRole("button", { name: "Abrir cuenta “E2E Eva”" }).click();
+    await p.getByText("Ya hay una cuenta \"E2E Eva\"").waitFor();
+    await shot("E1-repetida.png");
+    await p.getByRole("button", { name: "Volver" }).click();
+    await pausa(300);
+    chequear("E: nombre repetido avisa y Volver no abre otra",
+      Number((await q("SELECT COUNT(*) AS n FROM cuentaabierta WHERE CuentaAbiertaNombre = 'E2E Eva'"))[0].n) === 1);
+
+    // ================= F) Deshacer, líneas agrupadas y cobrar desde Anotar =================
+    await caja.fill("E2E Fede");
+    await caja.press("Enter");
+    const mF = p.getByRole("dialog");
+    await mF.getByText("Anotar en la cuenta de E2E Fede").waitFor();
+    await botonMunich.waitFor();
+    await botonMunich.click();
+    await mF.getByText(`Anotado: 1 × ${munich}`).waitFor();
+    await botonMunich.click();
+    await mF.getByRole("button", { name: "Deshacer" }).waitFor();
+    await mF.getByRole("button", { name: "Deshacer" }).click();
+    await mF.getByText(`Quitado: 1 × ${munich}`).waitFor();
+    const fede = await cuentaEnBase("E2E Fede");
+    const lf = await q("SELECT CuentaAbiertaItemAnulado AS a, CuentaAbiertaItemAnuladoUsuario AS u FROM cuentaabiertaitem WHERE CuentaAbiertaId = ? ORDER BY CuentaAbiertaItemId", [fede.CuentaAbiertaId]);
+    chequear("F: Deshacer quita sólo lo último, con quién lo quitó", lf.length === 2 && lf[0].a === "N" && lf[1].a === "S" && lf[1].u === USUARIO);
+    chequear("F: después de deshacer ya no ofrece Deshacer", (await mF.getByRole("button", { name: "Deshacer" }).count()) === 0);
+    await mF.getByLabel("Buscar producto").fill("3");
+    await botonMunich.click();
+    await mF.getByText(`Anotado: 3 × ${munich}`).waitFor();
+    await mF.getByRole("button", { name: "Listo" }).click();
+    await pausa(300);
+    const tF = tarjeta("E2E Fede");
+    chequear("F: la tarjeta junta 1 + 3 en '4 × MUNICH' por 32.000",
+      (await tF.getByText(`4 × ${munich}`, { exact: true }).count()) === 1 && (await tF.getByText("32.000", { exact: true }).count()) >= 1);
+    chequear("F: la ✕ dice que quita la última anotación", (await tF.getByRole("button", { name: `Quitar la última anotación: 3 × ${munich}` }).count()) === 1);
+    await shot("F1-agrupada.png");
+    await caja.fill("E2E Fede");
+    await caja.press("Enter");
+    await mF.getByText("Anotar en la cuenta de E2E Fede").waitFor();
+    await mF.getByRole("button", { name: "Cobrar", exact: true }).click();
+    await p.waitForURL(/\/ventas$/);
+    await p.getByText(/Cobrando la cuenta de/).waitFor();
+    await pausa(800);
+    const filasMunich = p.locator("tr", { hasText: munich });
+    chequear("F: el carrito trae una sola línea de MUNICH con cantidad 4",
+      (await filasMunich.count()) === 1 && (await filasMunich.locator("input").first().inputValue()) === "4");
+    await p.getByRole("button", { name: "Pagar", exact: true }).click();
+    await p.locator("#efectivo-input").waitFor();
+    chequear("F: sin diferencias no hay aviso", (await p.getByText("El carrito no coincide con lo anotado").count()) === 0);
+    await pausa(500);
+    await p.locator("#efectivo-input").click();
+    await pausa(200);
+    await p.locator("#efectivo-input").pressSequentially("32000", { delay: 60 });
+    await pausa(300);
+    await p.getByRole("button", { name: "Facturar" }).click();
+    await p.waitForURL(/\/cuentas-abiertas$/, { timeout: 10000 });
+    const cF = await cuentaEnBase("E2E Fede");
+    const vF = (await q("SELECT Total FROM venta WHERE VentaId = ?", [cF.VentaId]))[0];
+    chequear("F: cobrar desde Anotar cierra la cuenta por 32.000", cF.CuentaAbiertaEstado === "C" && Number(vF.Total) === 32000);
+    chequear("sin excepciones en la página", errores.length === 0);
+    if (errores.length) console.log(errores);
+  } catch (e) {
+    console.error("ERROR PASO:", e.message);
+    await shot("error.png").catch(() => {});
+    ok.push(["script completo", false]);
+  } finally {
+    await browser.close();
+    // ---- restaurar ----
+    const ventas = `SELECT VentaId FROM venta WHERE VentaId > ${maxVenta} AND VentaUsuario = '${USUARIO}'`;
+    await q(`DELETE FROM ventacreditopago WHERE VentaCreditoId IN (SELECT VentaCreditoId FROM ventacredito WHERE VentaId IN (${ventas}))`);
+    await q(`DELETE FROM ventacredito WHERE VentaId IN (${ventas})`);
+    await q(`DELETE FROM ventaproducto WHERE VentaId IN (${ventas})`);
+    await q(`DELETE FROM venta WHERE VentaId IN (${ventas})`);
+    await q("DELETE FROM registrodiariocaja WHERE RegistroDiarioCajaId > ? AND CajaId = ?", [maxReg, CAJA]);
+    await q("UPDATE caja SET CajaMonto = ? WHERE CajaId = ?", [cajaAntes, CAJA]);
+    for (const r of prods) await q("UPDATE producto SET ProductoStock = ?, ProductoStockUnitario = ? WHERE ProductoId = ?", [r.ProductoStock, r.ProductoStockUnitario, r.ProductoId]);
+    for (const r of almacen) await q("UPDATE productoalmacen SET ProductoAlmacenStock = ?, ProductoAlmacenStockUnitario = ? WHERE ProductoId = ? AND AlmacenId = ?", [r.ProductoAlmacenStock, r.ProductoAlmacenStockUnitario, r.ProductoId, r.AlmacenId]);
+    await q("DELETE FROM cuentaabiertaitem WHERE CuentaAbiertaId IN (SELECT CuentaAbiertaId FROM cuentaabierta WHERE CuentaAbiertaNombre LIKE 'E2E %')");
+    await q("DELETE FROM cuentaabierta WHERE CuentaAbiertaNombre LIKE 'E2E %'");
+    await db.end();
+  }
+  process.exit(ok.every(([, c]) => c) ? 0 : 1);
+})().catch((e) => { console.error("ERROR SCRIPT:", e.message); process.exit(1); });
