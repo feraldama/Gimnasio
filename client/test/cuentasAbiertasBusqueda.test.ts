@@ -1,7 +1,7 @@
 // Reglas puras de Cuentas abiertas. Correr con: pnpm test (node --test; Node 22.18+ ejecuta TypeScript sin compilar).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { coincide, separarCantidad, decidirCuenta } from "../src/utils/cuentasAbiertasBusqueda.ts";
+import { coincide, separarCantidad, decidirCuenta, buscarProductos } from "../src/utils/cuentasAbiertasBusqueda.ts";
 
 const productos = ["AGUA MINERAL 960ML", "COCA COLA 500ML", "KENT CONVERTIBLE 20", "MUNICH ULTRA 600ML", "CANCHA", "COCA COLA 350ML", "MUNICH ORIGINAL 3/4", "AGUA 330ML"];
 
@@ -78,4 +78,27 @@ test("decidirCuenta: sin coincidencias propone abrirla; varias o nombre repetido
   assert.deepEqual(decidirCuenta("tito", cuentas), { tipo: "varias", cantidad: 2 });
   assert.deepEqual(decidirCuenta("ni", cuentas), { tipo: "varias", cantidad: 2 });
   assert.deepEqual(decidirCuenta("   ", cuentas), { tipo: "vacia" });
+});
+
+test("buscarProductos: primero los que empiezan con lo buscado, después palabra, después dentro", () => {
+  const ps = [
+    { ProductoId: 1, ProductoNombre: "AGUA TONICA SCHWEPPES" },
+    { ProductoId: 2, ProductoNombre: "BEBIDA POWERADE AZUL" },
+    { ProductoId: 3, ProductoNombre: "SUPERPOWER BAR" },
+    { ProductoId: 4, ProductoNombre: "POWERADE MANZANA" },
+  ];
+  assert.deepEqual(buscarProductos("power", ps).map((p) => p.ProductoId), [4, 2, 3]);
+  assert.deepEqual(buscarProductos("", ps), []);
+});
+
+test("buscarProductos: a igual coincidencia, primero los más usados; respeta el máximo y el código", () => {
+  const ps = [
+    { ProductoId: 1, ProductoNombre: "POWERADE ROJO" },
+    { ProductoId: 2, ProductoNombre: "POWERADE AZUL" },
+    { ProductoId: 3, ProductoNombre: "POWERADE AMARILLO" },
+    { ProductoId: 4, ProductoNombre: "GRIP", ProductoCodigo: "77123" },
+  ];
+  assert.deepEqual(buscarProductos("powerade", ps, { primero: [2] }).map((p) => p.ProductoId), [2, 1, 3]);
+  assert.deepEqual(buscarProductos("powerade", ps, { max: 2 }).map((p) => p.ProductoId), [1, 2]);
+  assert.deepEqual(buscarProductos("7712", ps).map((p) => p.ProductoId), [4]);
 });

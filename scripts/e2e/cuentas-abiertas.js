@@ -103,9 +103,19 @@ const q = (sql, p) => new Promise((res, rej) => db.query(sql, p || [], (e, r) =>
     chequear("combo anotado con un toque", true);
 
     const buscar = modal.getByLabel("Buscar producto");
+    await buscar.fill("a");
+    await modal.getByRole("listbox", { name: "Productos encontrados" }).waitFor();
+    chequear("los resultados no flotan: se ven sin scroll y tapan los más usados",
+      (await modal.getByText("Más usados").count()) === 0);
+    await buscar.press("ArrowDown");
+    await shot("A0-busqueda.png");
+    chequear("flecha abajo marca el segundo resultado",
+      (await modal.getByRole("option").nth(1).getAttribute("aria-selected")) === "true");
+    await buscar.press("Escape");
+    chequear("Escape borra la búsqueda sin cerrar", (await buscar.inputValue()) === "" && (await modal.isVisible()));
     await buscar.fill("grip");
     await pausa(300);
-    await buscar.press("Enter");
+    await modal.getByRole("option", { name: /GRIP X UNID/ }).getByRole("button", { name: "Otro precio" }).click();
     await modal.getByText("GRIP X UNID").waitFor();
     chequear("precio sugerido del grip = 20000", (await modal.getByLabel("Precio por unidad (Gs.)").inputValue()) === "20000");
     await modal.getByRole("button", { name: "Anotar", exact: true }).click();
@@ -173,7 +183,6 @@ const q = (sql, p) => new Promise((res, rej) => db.query(sql, p || [], (e, r) =>
     await m2.getByLabel("Buscar producto").fill("grip");
     await pausa(300);
     await m2.getByLabel("Buscar producto").press("Enter");
-    await m2.getByRole("button", { name: "Anotar", exact: true }).click();
     await m2.getByText("Anotado: 1 × GRIP X UNID").waitFor();
     await m2.getByRole("button", { name: "Listo" }).click();
 
@@ -218,7 +227,6 @@ const q = (sql, p) => new Promise((res, rej) => db.query(sql, p || [], (e, r) =>
     await m3.getByLabel("Buscar producto").fill("grip");
     await pausa(300);
     await m3.getByLabel("Buscar producto").press("Enter");
-    await m3.getByRole("button", { name: "Anotar", exact: true }).click();
     await m3.getByText("Anotado: 1 × GRIP X UNID").waitFor();
     await m3.getByRole("button", { name: "Listo" }).click();
     await tarjeta("E2E Oscar").getByRole("button", { name: "Cobrar", exact: true }).click();
@@ -348,11 +356,10 @@ const q = (sql, p) => new Promise((res, rej) => db.query(sql, p || [], (e, r) =>
     await mE.getByText(`Anotado: 3 × ${munich}`).waitFor();
     chequear("E: un número y un toque anota esa cantidad", true);
     await bE.fill("2 grip");
-    await mE.getByText("Cantidad: 2", { exact: true }).waitFor();
+    await mE.getByText(/^Cantidad: 2 · tocá el producto o Enter/).waitFor();
     await bE.press("Enter");
-    chequear("E: '2 grip' + Enter deja la cantidad en 2", (await mE.getByLabel("Cantidad").inputValue()) === "2");
-    await mE.getByLabel("Precio por unidad (Gs.)").press("Enter");
     await mE.getByText("Anotado: 2 × GRIP X UNID").waitFor();
+    chequear("E: '2 grip' + Enter anota 2 de una vez", true);
     await mE.getByRole("button", { name: /^CANCHA/ }).click();
     const precioE = mE.getByLabel("Precio por unidad (Gs.)");
     const focoPrecio = await p.waitForFunction(

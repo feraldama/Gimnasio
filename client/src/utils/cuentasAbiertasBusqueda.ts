@@ -21,6 +21,44 @@ export function coincideInicio(busqueda: string, texto: string): boolean {
   return palabras(busqueda).every((b) => ps.some((p) => p.startsWith(b)));
 }
 
+interface ProductoBuscable {
+  ProductoId: number;
+  ProductoNombre: string;
+  ProductoCodigo?: string | null;
+}
+
+/**
+ * Productos que coinciden, los mejores primero: el nombre empieza con lo
+ * buscado, después cada palabra empieza una palabra del nombre, después está
+ * en cualquier parte (también el código). A igual coincidencia van primero
+ * los de `primero` (los más usados), en ese orden.
+ */
+export function buscarProductos<T extends ProductoBuscable>(
+  termino: string,
+  productos: T[],
+  { max = 12, primero = [] }: { max?: number; primero?: number[] } = {},
+): T[] {
+  const t = normalizar(termino.trim());
+  if (!t) return [];
+  const uso = new Map(primero.map((id, i) => [id, i]));
+  const nivel = (p: T) => {
+    if (normalizar(p.ProductoNombre).startsWith(t)) return 0;
+    if (coincideInicio(t, p.ProductoNombre)) return 1;
+    return coincide(t, `${p.ProductoNombre} ${p.ProductoCodigo || ""}`) ? 2 : -1;
+  };
+  return productos
+    .map((p, i) => ({ p, i, n: nivel(p) }))
+    .filter((x) => x.n >= 0)
+    .sort(
+      (a, b) =>
+        a.n - b.n ||
+        (uso.get(a.p.ProductoId) ?? Infinity) - (uso.get(b.p.ProductoId) ?? Infinity) ||
+        a.i - b.i,
+    )
+    .slice(0, max)
+    .map((x) => x.p);
+}
+
 // 1 a 99, con "x" o "*" opcional: "3 agua", "3x agua", "agua x3", "agua 3".
 const ADELANTE = /^([1-9]\d?)\s*[x×*]?\s+(.+)$|^([1-9]\d?)\s*[x×*]\s*(.+)$/i;
 const ATRAS = /^(.+?)\s+[x×*]?\s*([1-9]\d?)$|^(.+?)\s*[x×*]\s*([1-9]\d?)$/i;

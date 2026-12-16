@@ -41,7 +41,7 @@ import {
 } from "../../services/cuentasAbiertas.service";
 import { formatMiles } from "../../utils/utils";
 import {
-  coincide,
+  buscarProductos,
   decidirCuenta,
   filtrarCuentas,
   normalizar,
@@ -928,14 +928,12 @@ function ModalAnotar({
   const nombres = useMemo(() => catalogo.map((p) => p.ProductoNombre), [catalogo]);
   const { cantidad: cantidadBuscada, termino } = separarCantidad(busqueda, nombres);
   const sugeridos = useMemo(
-    () =>
-      termino
-        ? catalogo
-            .filter((p) => coincide(termino, `${p.ProductoNombre} ${p.ProductoCodigo || ""}`))
-            .slice(0, 8)
-        : [],
-    [catalogo, termino],
+    () => buscarProductos(termino, catalogo, { primero: frecuentes.map((f) => f.ProductoId) }),
+    [catalogo, termino, frecuentes],
   );
+  // Resultado marcado con las flechas; Enter lo anota.
+  const [activo, setActivo] = useState(0);
+  useEffect(() => setActivo(0), [termino]);
 
   const elegir = (p: ProductoCatalogo, cant = 1) => {
     setElegido(p);
@@ -999,18 +997,21 @@ function ModalAnotar({
     }
   };
 
-  // Un toque: anota al precio del producto (la cantidad, si se escribió sólo
-  // un número antes). Sin precio (cancha) pide el monto.
-  const tocarFrecuente = (f: ProductoFrecuente) => {
-    const n = !termino && cantidadBuscada ? cantidadBuscada : 1;
-    const precioF = precioUnidad(f);
+  // Un toque anota al precio del producto. Sin precio o servicio (cancha)
+  // pide el monto.
+  const anotarProducto = (p: ProductoCatalogo, n: number) => {
+    const precioP = precioUnidad(p);
     setBusqueda("");
-    if (precioF > 0 && Number(f.ProductoServicio) !== 1) {
-      enviar({ ProductoId: f.ProductoId, Cantidad: n, Precio: precioF }, `${n} × ${f.ProductoNombre}`);
+    if (precioP > 0 && Number(p.ProductoServicio) !== 1) {
+      enviar({ ProductoId: p.ProductoId, Cantidad: n, Precio: precioP }, `${n} × ${p.ProductoNombre}`);
     } else {
-      elegir(f, n);
+      elegir(p, n);
     }
   };
+
+  // Botón de "Más usados": la cantidad, si se escribió sólo un número antes.
+  const tocarFrecuente = (f: ProductoFrecuente) =>
+    anotarProducto(f, !termino && cantidadBuscada ? cantidadBuscada : 1);
 
   // Un combo se anota como su producto, en la cantidad del combo y al precio
   // del combo repartido por unidad (2 Munich a 15.000 → 2 × 7.500).
@@ -1025,6 +1026,92 @@ function ModalAnotar({
 
   return (
     <Modal titulo={`Anotar en la cuenta de ${cuenta.CuentaAbiertaNombre}`} onClose={onClose} bloqueado={enviando} ancho="max-w-xl">
+      {!elegido ? (
+        <div>
+          <TextInput
+            ref={buscarRef}
+            leftIcon={MagnifyingGlassIcon}
+            placeholder="Buscar producto (ej.: cancha, grip, agua)…"
+            value={busqueda}
+            onChange={(e) => setBusqueda(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowDown" && sugeridos.length) {
+                e.preventDefault();
+                setActivo((a) => Math.min(a + 1, sugeridos.length - 1));
+              } else if (e.key === "ArrowUp" && sugeridos.length) {
+                e.preventDefault();
+                setActivo((a) => Math.max(a - 1, 0));
+              } else if (e.key === "Enter" && sugeridos[activo] && !enviando) {
+                e.preventDefault();
+                anotarProducto(sugeridos[activo], cantidadBuscada ?? 1);
+              } else if (e.key === "Escape" && busqueda) {
+                e.preventDefault();
+                e.stopPropagation();
+                setBusqueda("");
+              }
+            }}
+            role="combobox"
+            aria-expanded={sugeridos.length > 0}
+            aria-controls="anotar-resultados"
+            aria-activedescendant={sugeridos[activo] ? `anotar-resultado-${sugeridos[activo].ProductoId}` : undefined}
+            aria-label="Buscar producto"
+          />
+          {errorCatalogo && <p className="mt-1 text-sm text-danger-700">{errorCatalogo}</p>}
+          <p className="mt-1 text-xs text-text-muted">
+            {cantidadBuscada
+              ? termino
+                ? `Cantidad: ${cantidadBuscada} · tocá el producto o Enter para anotar`
+                : `Cantidad: ${cantidadBuscada} · tocá un producto de abajo o buscalo`
+              : termino
+                ? "Tocá el producto o Enter para anotar · ↑ ↓ para elegir"
+                : "“3 agua” anota 3 de una vez"}
+          </p>
+        </div>
+      ) : null}
+
+      {!elegido && termino ? (
+        sugeridos.length > 0 ? (
+          <ul id="anotar-resultados" role="listbox" aria-label="Productos encontrados" className="divide-y divide-border rounded-md border border-border">
+            {sugeridos.map((p, i) => {
+              const conPrecio = precioUnidad(p) > 0 && Number(p.ProductoServicio) !== 1;
+              return (
+                <li
+                  key={p.ProductoId}
+                  id={`anotar-resultado-${p.ProductoId}`}
+                  role="option"
+                  aria-selected={i === activo}
+                  className={`flex items-stretch ${i === activo ? "bg-brand-50" : ""}`}
+                >
+                  <button
+                    type="button"
+                    disabled={enviando}
+                    onClick={() => anotarProducto(p, cantidadBuscada ?? 1)}
+                    className="flex min-h-11 flex-1 items-center justify-between gap-3 px-3 py-2 text-left text-sm hover:bg-surface-sunken disabled:opacity-50"
+                  >
+                    <span className="text-text">{p.ProductoNombre}</span>
+                    <span className="whitespace-nowrap font-num text-text-muted">
+                      {conPrecio ? formatMiles(precioUnidad(p)) : "precio a mano"}
+                    </span>
+                  </button>
+                  {conPrecio && (
+                    <button
+                      type="button"
+                      disabled={enviando}
+                      onClick={() => elegir(p, cantidadBuscada ?? 1)}
+                      className="whitespace-nowrap border-l border-border px-3 text-xs font-medium text-brand-700 hover:bg-brand-50 hover:underline disabled:opacity-50"
+                    >
+                      Otro precio
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          catalogo.length > 0 && <p className="text-sm text-text-muted">No hay productos con “{termino}”.</p>
+        )
+      ) : (
+        <>
       {combos.length > 0 && (
         <div className="flex flex-wrap gap-2">
           {combos.map((k) => (
@@ -1058,51 +1145,10 @@ function ModalAnotar({
           </div>
         </div>
       )}
+        </>
+      )}
 
-      {!elegido ? (
-        <div className="relative">
-          <TextInput
-            ref={buscarRef}
-            leftIcon={MagnifyingGlassIcon}
-            placeholder="Buscar producto (ej.: cancha, grip, agua)…"
-            value={busqueda}
-            onChange={(e) => setBusqueda(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && sugeridos[0]) {
-                e.preventDefault();
-                elegir(sugeridos[0], cantidadBuscada ?? 1);
-              }
-            }}
-            aria-label="Buscar producto"
-          />
-          {errorCatalogo && <p className="mt-1 text-sm text-danger-700">{errorCatalogo}</p>}
-          <p className="mt-1 text-xs text-text-muted">
-            {cantidadBuscada
-              ? termino
-                ? `Cantidad: ${cantidadBuscada}`
-                : `Cantidad: ${cantidadBuscada} · tocá un producto de arriba o buscalo`
-              : "“3 agua” anota 3 de una vez"}
-          </p>
-          {sugeridos.length > 0 && (
-            <ul className="absolute z-10 mt-1 max-h-60 w-full overflow-y-auto rounded-md border border-border bg-surface shadow-lg">
-              {sugeridos.map((p) => (
-                <li key={p.ProductoId}>
-                  <button
-                    type="button"
-                    onClick={() => elegir(p, cantidadBuscada ?? 1)}
-                    className="flex w-full justify-between px-3 py-2 text-left text-sm hover:bg-surface-sunken"
-                  >
-                    <span className="text-text">{p.ProductoNombre}</span>
-                    <span className="font-num text-text-muted">
-                      {precioUnidad(p) ? formatMiles(precioUnidad(p)) : "precio a mano"}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      ) : (
+      {elegido && (
         <form
           className="space-y-3 rounded-md bg-surface-sunken p-3"
           onSubmit={(e) => {
