@@ -282,9 +282,11 @@ export const confirmarVenta = async (payload: ConfirmarVentaPayload) => {
     return response.data;
   } catch (error) {
     const axiosError = error as AxiosError<{ message?: string }>;
-    throw (
-      axiosError.response?.data || { message: "Error al confirmar la venta" }
-    );
+    // status: para distinguir un cobro de cuenta rechazado (409) de otros errores.
+    throw {
+      ...(axiosError.response?.data || { message: "Error al confirmar la venta" }),
+      status: axiosError.response?.status,
+    };
   }
 };
 

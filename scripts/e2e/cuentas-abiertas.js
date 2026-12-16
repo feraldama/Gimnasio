@@ -237,14 +237,12 @@ const q = (sql, p) => new Promise((res, rej) => db.query(sql, p || [], (e, r) =>
     await shot("C1-cambio.png");
     chequear("S7: sin venta y la cuenta sigue abierta", (await cuentaEnBase("E2E Oscar")).CuentaAbiertaEstado === "A" &&
       Number((await q("SELECT COUNT(*) AS n FROM venta WHERE VentaId > ? AND VentaUsuario = ?", [maxVenta, USUARIO]))[0].n) === 2);
-    await p.locator(".swal2-confirm").click();
-    await p.getByRole("button", { name: "Volver a cuentas" }).click();
-    await p.waitForURL(/\/cuentas-abiertas$/);
+    // "Recargar la cuenta" trae lo nuevo al carrito sin salir de Ventas.
+    await p.getByRole("button", { name: "Recargar la cuenta" }).click();
+    await p.getByText("Cuenta recargada").waitFor();
     await pausa(800);
-    chequear("S7: la tarjeta muestra lo anotado por el otro (28.000)", (await tarjeta("E2E Oscar").getByText("28.000", { exact: true }).count()) === 1);
-    await tarjeta("E2E Oscar").getByRole("button", { name: "Cobrar", exact: true }).click();
-    await p.waitForURL(/\/ventas$/);
-    await pausa(800);
+    chequear("S7: recargar deja el carrito con lo anotado por el otro (28.000)",
+      /\/ventas$/.test(p.url()) && (await p.getByText("Gs. 28.000").count()) >= 1);
     await p.getByRole("button", { name: "Pagar", exact: true }).click();
     await p.locator("#efectivo-input").click();
     await pausa(200);
@@ -255,6 +253,27 @@ const q = (sql, p) => new Promise((res, rej) => db.query(sql, p || [], (e, r) =>
     const c3 = await cuentaEnBase("E2E Oscar");
     const v3 = (await q("SELECT Total FROM venta WHERE VentaId = ?", [c3.VentaId]))[0];
     chequear("S7: recargada se cobra completa (28.000)", c3.CuentaAbiertaEstado === "C" && Number(v3.Total) === 28000);
+    // C2) se anuló mientras se cobraba: recargar avisa y vuelve a Cuentas abiertas.
+    const idR = await Cuenta.crear({ nombre: "E2E Rita", localId: user.LocalId, usuarioId: USUARIO });
+    await Cuenta.agregarItem(idR, { productoId: 7, cantidad: 1, precio: 8000, usuarioId: USUARIO });
+    await p.goto(FRONT + "/cuentas-abiertas");
+    await tarjeta("E2E Rita").getByRole("button", { name: "Cobrar", exact: true }).click();
+    await p.waitForURL(/\/ventas$/);
+    await p.getByText(/Cobrando la cuenta de/).waitFor();
+    await pausa(800);
+    await Cuenta.anular(idR, { motivo: "anulada en el e2e", usuarioId: "Seba" });
+    await p.getByRole("button", { name: "Pagar", exact: true }).click();
+    await p.locator("#efectivo-input").click();
+    await pausa(200);
+    await p.locator("#efectivo-input").pressSequentially("8000", { delay: 60 });
+    await pausa(300);
+    await p.getByRole("button", { name: "Facturar" }).click();
+    await p.getByRole("button", { name: "Recargar la cuenta" }).click();
+    await p.getByText("La cuenta de E2E Rita ya no está abierta").waitFor();
+    await p.locator(".swal2-confirm").click();
+    await p.waitForURL(/\/cuentas-abiertas$/, { timeout: 10000 });
+    chequear("C2: anulada mientras se cobraba: avisa, vuelve a cuentas y no hay venta",
+      (await cuentaEnBase("E2E Rita")).CuentaAbiertaEstado === "X" && !(await cuentaEnBase("E2E Rita")).VentaId);
     // ================= D) El carrito no coincide con lo anotado =================
     const idD = await Cuenta.crear({ nombre: "E2E Dani", localId: user.LocalId, usuarioId: USUARIO });
     await Cuenta.agregarItem(idD, { productoId: 78, cantidad: 1, precio: 20000, usuarioId: USUARIO });

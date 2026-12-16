@@ -24,7 +24,11 @@ import { getEstadoAperturaPorUsuario } from "../../services/registrodiariocaja.s
 import { getCajaById } from "../../services/cajas.service";
 import { getLocalById } from "../../services/locales.service";
 import { useLocation, useNavigate } from "react-router-dom";
-import type { CobroCuentaState } from "../../services/cuentasAbiertas.service";
+import {
+  getCuentaAbierta,
+  type CobroCuentaState,
+  type CuentaAbierta,
+} from "../../services/cuentasAbiertas.service";
 import ActionButton from "../../components/common/Button/ActionButton";
 import PagoModal from "../../components/common/PagoModal";
 import InvoicePrintModal from "../../components/common/InvoicePrintModal";
@@ -190,13 +194,22 @@ export default function Sales() {
   useEffect(() => {
     const st = location.state as CobroCuentaState | null;
     if (!st?.cuentaAbierta) return;
-    const c = st.cuentaAbierta;
     navigate(location.pathname, { replace: true, state: null });
+    cargarCuentaEnCarrito(st.cuentaAbierta, st.credito, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /**
+   * Pone en el carrito las líneas vigentes de la cuenta. `recarga`: la cuenta
+   * ya estaba cargada y cambió (alguien anotó o quitó); se conserva el
+   * cliente que el cajero ya eligió y no se vuelve a pedir.
+   */
+  const cargarCuentaEnCarrito = (c: CuentaAbierta, credito: boolean, recarga: boolean) => {
     const vigentes = c.items.filter((i) => i.CuentaAbiertaItemAnulado === "N");
     setCuentaCobro({
       id: c.CuentaAbiertaId,
       nombre: c.CuentaAbiertaNombre,
-      credito: st.credito,
+      credito: credito,
       itemIds: vigentes.map((i) => i.CuentaAbiertaItemId),
       anotado: vigentes.map((i) => ({
         productoId: Number(i.ProductoId),
@@ -243,12 +256,41 @@ export default function Sales() {
         ClienteApellido: "",
         ClienteDireccion: "",
       });
-    } else if (st.credito) {
+    } else if (credito && !recarga) {
       // Para pasarla a su cuenta hace falta el cliente registrado.
       setShowClienteModal(true);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  };
+
+  /** Después de un cobro rechazado porque la cuenta cambió: la trae de nuevo. */
+  const recargarCuenta = async (id: number, credito: boolean) => {
+    try {
+      const c = await getCuentaAbierta(id);
+      if (c.CuentaAbiertaEstado !== "A") {
+        await Swal.fire({
+          icon: "info",
+          titleText: `La cuenta de ${c.CuentaAbiertaNombre} ya no está abierta`,
+          text: "Se cobró o se anuló mientras tanto. Revisala en Cuentas abiertas.",
+        });
+        setCarrito([]);
+        setCuentaCobro(null);
+        navigate("/cuentas-abiertas");
+        return;
+      }
+      cargarCuentaEnCarrito(c, credito, true);
+      Swal.fire({
+        icon: "success",
+        title: "Cuenta recargada",
+        text: "Revisá el carrito y cobrá de nuevo.",
+        toast: true,
+        position: "top-end",
+        timer: 3000,
+        showConfirmButton: false,
+      });
+    } catch (e) {
+      Swal.fire({ icon: "error", title: "No se pudo recargar la cuenta", text: (e as { message?: string })?.message || "" });
+    }
+  };
 
   const agregarProducto = (producto: {
     id: number;
@@ -808,7 +850,21 @@ export default function Sales() {
       });
     } catch (error) {
       console.error(error);
-      Swal.fire({
+      const fallo = error as { message?: string; status?: number };
+      if (cuentaCobro && !isDevolucionMode && fallo?.status === 409) {
+        // La cuenta cambió (o se cerró) desde que se cargó: ofrecer traerla de nuevo.
+        const cobro = cuentaCobro;
+        Swal.fire({
+          icon: "warning",
+          title: "No se cobró",
+          text: fallo.message || "La cuenta cambió desde que la cargaste.",
+          showCancelButton: true,
+          confirmButtonText: "Recargar la cuenta",
+          cancelButtonText: "Cerrar",
+        }).then((r) => {
+          if (r.isConfirmed) recargarCuenta(cobro.id, cobro.credito);
+        });
+      } else Swal.fire({
         icon: "error",
         title: "Error",
         text: isDevolucionMode
