@@ -34,6 +34,18 @@ async function localDe(req, pedido) {
   throw { status: 400, message: "Indicá el local de la cuenta" };
 }
 
+/**
+ * Local al que se limitan las operaciones por id: el del usuario si no es
+ * admin; null (todos) para un admin o un usuario sin local asignado.
+ */
+async function alcanceDe(req) {
+  if (req.user.isAdmin === "S") return null;
+  const [rows] = await db
+    .promise()
+    .query("SELECT LocalId FROM usuario WHERE UsuarioId = ?", [req.user.id]);
+  return Number(rows[0]?.LocalId) || null;
+}
+
 /** ClienteId opcional: vacío → null; si viene, tiene que ser un id válido. */
 function clienteOpcional(v) {
   if (v === undefined || v === null || v === "") return { clienteId: null };
@@ -61,7 +73,7 @@ exports.obtener = async (req, res) => {
   try {
     const id = idPositivo(req.params.id);
     if (!id) return res.status(400).json({ success: false, message: "Cuenta inválida" });
-    res.json({ success: true, data: await Cuenta.obtener(id) });
+    res.json({ success: true, data: await Cuenta.obtener(id, await alcanceDe(req)) });
   } catch (e) {
     responderError(res, e);
   }
@@ -94,7 +106,8 @@ exports.actualizar = async (req, res) => {
     if (n.error) return res.status(400).json({ success: false, message: n.error });
     const c = clienteOpcional(req.body?.ClienteId);
     if (c.error) return res.status(400).json({ success: false, message: c.error });
-    await Cuenta.actualizar(id, { nombre: n.nombre, clienteId: c.clienteId });
+    const local = await alcanceDe(req);
+    await Cuenta.actualizar(id, { nombre: n.nombre, clienteId: c.clienteId, local });
     res.json({ success: true, data: await Cuenta.obtener(id) });
   } catch (e) {
     responderError(res, e);
@@ -107,7 +120,8 @@ exports.agregarItem = async (req, res) => {
     if (!id) return res.status(400).json({ success: false, message: "Cuenta inválida" });
     const v = validarItem(req.body);
     if (v.error) return res.status(400).json({ success: false, message: v.error });
-    await Cuenta.agregarItem(id, { ...v, usuarioId: req.user.id });
+    const local = await alcanceDe(req);
+    await Cuenta.agregarItem(id, { ...v, usuarioId: req.user.id, local });
     res.status(201).json({ success: true, data: await Cuenta.obtener(id) });
   } catch (e) {
     responderError(res, e);
@@ -119,7 +133,8 @@ exports.quitarItem = async (req, res) => {
     const id = idPositivo(req.params.id);
     const itemId = idPositivo(req.params.itemId);
     if (!id || !itemId) return res.status(400).json({ success: false, message: "Línea inválida" });
-    await Cuenta.quitarItem(id, itemId, req.user.id);
+    const local = await alcanceDe(req);
+    await Cuenta.quitarItem(id, itemId, req.user.id, local);
     res.json({ success: true, data: await Cuenta.obtener(id) });
   } catch (e) {
     responderError(res, e);
@@ -132,7 +147,8 @@ exports.anular = async (req, res) => {
     if (!id) return res.status(400).json({ success: false, message: "Cuenta inválida" });
     const m = validarMotivoAnulacion(req.body?.Motivo);
     if (m.error) return res.status(400).json({ success: false, message: m.error });
-    await Cuenta.anular(id, { motivo: m.motivo, usuarioId: req.user.id });
+    const local = await alcanceDe(req);
+    await Cuenta.anular(id, { motivo: m.motivo, usuarioId: req.user.id, local });
     res.json({ success: true, data: await Cuenta.obtener(id) });
   } catch (e) {
     responderError(res, e);

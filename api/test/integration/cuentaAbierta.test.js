@@ -15,6 +15,8 @@ describe(
     // Cajero del local 1 (no admin) y admin sin local.
     const cajero = { id: "test-ctaab-cajero", isAdmin: "N", local: 1 };
     const admin = { id: "test-ctaab-admin", isAdmin: "S", local: 0 };
+    // Cajero del otro local (S8).
+    const cajero2 = { id: "test-ctaab-cajero2", isAdmin: "N", local: 2 };
     const ids = {};
 
     const q = (sql, params) =>
@@ -46,7 +48,7 @@ describe(
       ctrl = require("../../controllers/cuentaAbierta.controller");
       ventaCtrl = require("../../controllers/venta.controller");
       await limpiar();
-      for (const u of [cajero, admin]) {
+      for (const u of [cajero, admin, cajero2]) {
         await q(
           `INSERT INTO usuario (UsuarioId, UsuarioNombre, UsuarioApellido, UsuarioCorreo,
              UsuarioContrasena, UsuarioIsAdmin, UsuarioEstado, LocalId)
@@ -85,7 +87,7 @@ describe(
       await q("DELETE FROM productoalmacen WHERE ProductoId IN (SELECT ProductoId FROM producto WHERE ProductoNombre LIKE 'TEST-CTAAB%')");
       await q("DELETE FROM producto WHERE ProductoNombre LIKE 'TEST-CTAAB%'");
       await q("DELETE FROM clientes WHERE ClienteNombre = 'TEST-CTAAB'");
-      await q("DELETE FROM usuario WHERE UsuarioId IN (?, ?)", [cajero.id, admin.id]);
+      await q("DELETE FROM usuario WHERE UsuarioId IN (?, ?, ?)", [cajero.id, admin.id, cajero2.id]);
     }
 
     after(async () => {
@@ -340,6 +342,32 @@ describe(
       assert.equal(await ventasDeLaCaja(), antes + 1);
       const ligadas = await q("SELECT COUNT(*)::int AS n FROM cuentaabierta WHERE VentaId = ?", [r.body.data.VentaId]);
       assert.equal(ligadas[0].n, 0);
+    });
+
+    test("S8: un cajero no ve ni cambia cuentas de otro local", async () => {
+      const id = (await abrir(cajero, { Nombre: "TEST-CTAAB Ajena" })).body.data.CuentaAbiertaId;
+      const c = (await anotar(cajero, id, { ProductoId: ids.producto, Cantidad: 1 })).body.data;
+      const itemId = c.items[0].CuentaAbiertaItemId;
+      const ajeno = (fn, opts) => llamar(fn, req(cajero2, opts));
+
+      const intentos = [
+        await ajeno(ctrl.obtener, { params: { id } }),
+        await ajeno(ctrl.agregarItem, { params: { id }, body: { ProductoId: ids.producto, Cantidad: 1 } }),
+        await ajeno(ctrl.quitarItem, { params: { id, itemId } }),
+        await ajeno(ctrl.actualizar, { params: { id }, body: { Nombre: "TEST-CTAAB Robada" } }),
+        await ajeno(ctrl.anular, { params: { id }, body: { Motivo: "no es mía" } }),
+      ];
+      for (const r of intentos) {
+        assert.equal(r.status, 403);
+        assert.equal(r.body.message, "La cuenta es de otro local");
+      }
+      // Nada cambió.
+      const d = (await llamar(ctrl.obtener, req(cajero, { params: { id } }))).body.data;
+      assert.equal(d.CuentaAbiertaNombre, "TEST-CTAAB Ajena");
+      assert.equal(d.CuentaAbiertaEstado, "A");
+      assert.deepEqual(d.items.map((i) => i.CuentaAbiertaItemAnulado), ["N"]);
+      // El admin sí puede.
+      assert.equal((await llamar(ctrl.obtener, req(admin, { params: { id } }))).status, 200);
     });
 
     test("cuenta inexistente: 404", async () => {

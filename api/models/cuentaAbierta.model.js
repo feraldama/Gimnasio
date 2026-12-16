@@ -8,6 +8,10 @@
 // Toda operación que cambia una cuenta bloquea su fila (FOR UPDATE) y
 // verifica que siga abierta: dos cajeros pueden estar mirando la misma.
 //
+// Local: quien no es admin sólo opera las cuentas de su local. El
+// controlador pasa `local` (el del usuario, o null si puede ver todos) y cada
+// operación por id lo verifica con verificarLocal.
+//
 // Errores de negocio: objetos { status, message } (los pasa sendError tal
 // cual; ver utils/errors.js).
 const db = require("../config/db");
@@ -36,14 +40,22 @@ async function enTransaccion(fn) {
   }
 }
 
-/** Bloquea la cuenta y exige que esté abierta. Devuelve la fila. */
-async function bloquearAbierta(conn, cuentaId) {
+/** local null = sin restricción (admin). */
+function verificarLocal(cuenta, local) {
+  if (local && Number(cuenta.LocalId) !== Number(local)) {
+    throw fallo(403, "La cuenta es de otro local");
+  }
+}
+
+/** Bloquea la cuenta y exige que esté abierta (y del local). Devuelve la fila. */
+async function bloquearAbierta(conn, cuentaId, local = null) {
   const [rows] = await conn.query(
     "SELECT * FROM cuentaabierta WHERE CuentaAbiertaId = ? FOR UPDATE",
     [cuentaId]
   );
   const c = rows[0];
   if (!c) throw fallo(404, "La cuenta no existe");
+  verificarLocal(c, local);
   if (c.CuentaAbiertaEstado !== ESTADOS.ABIERTA) {
     throw fallo(409, "La cuenta ya no está abierta (se cobró o se anuló)");
   }
@@ -97,12 +109,13 @@ async function listar({ localId, estados = [ESTADOS.ABIERTA] }) {
 }
 
 /** Una cuenta con todas sus líneas, también las quitadas (para revisar). */
-async function obtener(cuentaId) {
+async function obtener(cuentaId, local = null) {
   const [cuentas] = await db.promise().query(
     `${SQL_CUENTAS} WHERE c.CuentaAbiertaId = ?`,
     [cuentaId]
   );
   if (!cuentas[0]) throw fallo(404, "La cuenta no existe");
+  verificarLocal(cuentas[0], local);
   return (await conItems(cuentas, { incluirAnulados: true }))[0];
 }
 
@@ -127,9 +140,9 @@ async function crear({ nombre, clienteId = null, localId, usuarioId }) {
 // conn.query devuelve [rows] y el adapter cuelga insertId del arreglo de filas.
 const insertId = (r) => (Array.isArray(r) ? r[0]?.insertId ?? r.insertId : r.insertId);
 
-async function actualizar(cuentaId, { nombre, clienteId }) {
+async function actualizar(cuentaId, { nombre, clienteId, local = null }) {
   return enTransaccion(async (conn) => {
-    await bloquearAbierta(conn, cuentaId);
+    await bloquearAbierta(conn, cuentaId, local);
     await validarCliente(conn, clienteId);
     await conn.query(
       "UPDATE cuentaabierta SET CuentaAbiertaNombre = ?, ClienteId = ? WHERE CuentaAbiertaId = ?",
@@ -138,9 +151,9 @@ async function actualizar(cuentaId, { nombre, clienteId }) {
   });
 }
 
-async function agregarItem(cuentaId, { productoId, cantidad, precio, usuarioId }) {
+async function agregarItem(cuentaId, { productoId, cantidad, precio, usuarioId, local = null }) {
   return enTransaccion(async (conn) => {
-    await bloquearAbierta(conn, cuentaId);
+    await bloquearAbierta(conn, cuentaId, local);
     const [prods] = await conn.query(
       "SELECT ProductoId, ProductoPrecioUnitario, ProductoPrecioVenta FROM producto WHERE ProductoId = ?",
       [productoId]
@@ -160,9 +173,9 @@ async function agregarItem(cuentaId, { productoId, cantidad, precio, usuarioId }
   });
 }
 
-async function quitarItem(cuentaId, itemId, usuarioId) {
+async function quitarItem(cuentaId, itemId, usuarioId, local = null) {
   return enTransaccion(async (conn) => {
-    await bloquearAbierta(conn, cuentaId);
+    await bloquearAbierta(conn, cuentaId, local);
     const [rows] = await conn.query(
       `UPDATE cuentaabiertaitem
           SET CuentaAbiertaItemAnulado = 'S', CuentaAbiertaItemAnuladoFecha = NOW(),
@@ -175,9 +188,9 @@ async function quitarItem(cuentaId, itemId, usuarioId) {
   });
 }
 
-async function anular(cuentaId, { motivo, usuarioId }) {
+async function anular(cuentaId, { motivo, usuarioId, local = null }) {
   return enTransaccion(async (conn) => {
-    await bloquearAbierta(conn, cuentaId);
+    await bloquearAbierta(conn, cuentaId, local);
     await conn.query(
       `UPDATE cuentaabierta
           SET CuentaAbiertaEstado = 'X', CuentaAbiertaMotivo = ?,
