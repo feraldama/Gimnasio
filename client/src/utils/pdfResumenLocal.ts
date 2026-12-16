@@ -6,7 +6,7 @@
  *   - Ingresos: suscripciones (cobradas) y ventas de productos (facturadas)
  *     por medio de pago.
  *   - Caja: lo que efectivamente se registró en las cajas de cada local,
- *     egresos, y el resultado de los cierres (efectivo esperado, declarado,
+ *     egresos, el neto de caja (ingresos - egresos) y el resultado de los cierres (efectivo esperado, declarado,
  *     faltante y sobrante).
  *   - Control: ventas cobradas que no dejaron movimiento en caja (se vendió
  *     con la caja cerrada); es lo primero a mirar ante un faltante.
@@ -163,13 +163,23 @@ export async function generarPDFResumenLocal(
   fila("Ingresos POS", medioCaja("pos"), { sangria: true });
   fila("Ingresos voucher", medioCaja("voucher"), { sangria: true });
   fila("Ingresos transferencia", medioCaja("transfer"), { sangria: true });
+  const egresosCaja: Valor = (id) =>
+    cajaDe(id)
+      .filter((r) => r.TipoGastoId === 1 && r.TipoGastoGrupoId !== 2)
+      .reduce((a, r) => a + (Number(r.RegistroDiarioCajaMonto) || 0), 0);
+  fila("Egresos", egresosCaja, { sangria: true });
+  // Neto de caja: la suma de las cuatro filas de ingresos de arriba menos los
+  // egresos. Sale de los mismos cálculos para que siempre cuadre con lo que se
+  // ve en el reporte.
   fila(
-    "Egresos",
+    "Neto de caja (ingresos - egresos)",
     (id) =>
-      cajaDe(id)
-        .filter((r) => r.TipoGastoId === 1 && r.TipoGastoGrupoId !== 2)
-        .reduce((a, r) => a + (Number(r.RegistroDiarioCajaMonto) || 0), 0),
-    { sangria: true },
+      medioCaja("efectivo")(id) +
+      medioCaja("pos")(id) +
+      medioCaja("voucher")(id) +
+      medioCaja("transfer")(id) -
+      egresosCaja(id),
+    { negrita: true },
   );
   const cierresDe = (id: number) => cierres.filter((c) => c.localId === id);
   fila("Cierres realizados", (id) => cierresDe(id).length, { sangria: true });
@@ -248,6 +258,7 @@ export async function generarPDFResumenLocal(
   doc.setTextColor(100);
   for (const nota of [
     "Suscripciones: local del usuario que cobró. Ventas: almacén de la venta. Caja: local de la caja (pantalla Cajas).",
+    "Neto de caja: ingresos registrados en las cajas del local (efectivo, POS, voucher y transferencia) menos egresos.",
     "Faltante/sobrante: efectivo esperado (apertura + ingresos en efectivo - egresos) menos el cierre declarado por el cajero.",
     "Ventas sin movimiento en caja: se cobraron con la caja del usuario cerrada; ese dinero no figura en ningún cierre.",
   ]) {
