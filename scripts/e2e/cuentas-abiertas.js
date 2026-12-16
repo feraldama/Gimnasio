@@ -11,6 +11,8 @@
 //   F) Deshacer, líneas agrupadas en la tarjeta y el POS, cobrar desde Anotar.
 //   G) historial de cerradas: estado, venta, resumen, buscador, detalle, otro día.
 //   H) administrador sin local: elige el local, ve, abre y anota en ese local.
+//   I) cuentas de días anteriores: primero, con etiqueta "Abierta ayer" /
+//      "Abierta hace N días" y el aviso arriba (no en Cerradas).
 // Deja la base como estaba (ventas, caja, stock, cuentas "E2E ...").
 // Uso: node scripts/e2e/cuentas-abiertas.js <dir-api> <dir-salida-capturas>
 // Variables: E2E_BASE_DE_PRUEBA=1 (obligatoria: confirma que la base de
