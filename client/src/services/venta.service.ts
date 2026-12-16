@@ -272,6 +272,8 @@ export interface ConfirmarVentaPayload {
   Productos: ConfirmarVentaProducto[];
   /** Cuenta abierta que cobra esta venta: la API la cierra con la venta. */
   CuentaAbiertaId?: number;
+  /** Líneas de la cuenta cargadas al carrito (obligatorio con CuentaAbiertaId). */
+  CuentaAbiertaItems?: number[];
 }
 
 export const confirmarVenta = async (payload: ConfirmarVentaPayload) => {

@@ -249,9 +249,24 @@ describe(
       await anotar(cajero, id, { ProductoId: ids.producto, Cantidad: 2 });
       return id;
     };
-    // Lo que manda el POS: los productos de la cuenta y el pago.
-    const confirmar = (cuentaId, { clienteId = 1, pagos = { Efectivo: 40000 }, local = 1 } = {}) =>
-      llamar(ventaCtrl.confirmar, {
+    // Líneas vigentes de la cuenta: lo que el POS cargó al carrito.
+    const lineasVigentes = async (cuentaId) =>
+      (
+        await q(
+          `SELECT CuentaAbiertaItemId AS id FROM cuentaabiertaitem
+            WHERE CuentaAbiertaId = ? AND CuentaAbiertaItemAnulado = 'N'`,
+          // Ids inválidos o fuera del integer: ninguna línea.
+          [Number(cuentaId) > 0 && Number(cuentaId) <= 2147483647 ? Number(cuentaId) : 0]
+        )
+      ).map((r) => r.id);
+    // Lo que manda el POS: los productos de la cuenta, el pago y las líneas de
+    // la cuenta que cargó (por defecto, las vigentes en este momento).
+    const confirmar = async (
+      cuentaId,
+      { clienteId = 1, pagos = { Efectivo: 40000 }, local = 1, items } = {}
+    ) => {
+      const cargadas = items !== undefined ? items : await lineasVigentes(cuentaId);
+      return llamar(ventaCtrl.confirmar, {
         user: { id: cajero.id, isAdmin: "N" },
         body: {
           AlmacenOrigenId: local,
@@ -263,9 +278,12 @@ describe(
           Productos: [
             { ProductoId: ids.producto, VentaProductoCantidad: 2, ProductoUnidad: "U", VentaProductoPrecioTotal: 40000 },
           ],
-          ...(cuentaId === undefined ? {} : { CuentaAbiertaId: cuentaId }),
+          ...(cuentaId === undefined
+            ? {}
+            : { CuentaAbiertaId: cuentaId, ...(cargadas === null ? {} : { CuentaAbiertaItems: cargadas }) }),
         },
       });
+    };
     const ventasDeLaCaja = async () =>
       Number((await q("SELECT COUNT(*)::int AS n FROM venta v WHERE v.VentaUsuario = ?", [cajero.id]))[0].n);
     const estadoDe = async (id) =>
@@ -311,6 +329,11 @@ describe(
       assert.equal((await confirmar(id)).status, 409);
       assert.equal((await confirmar(2147483000)).status, 404);
       assert.equal((await confirmar("abc")).status, 400);
+      // Fuera del rango del integer: 400 propio, no el error de la base.
+      const enorme = await confirmar(99999999999);
+      assert.equal(enorme.status, 400);
+      assert.equal(enorme.body.message, "Cuenta abierta inválida");
+      assert.equal((await llamar(ctrl.obtener, req(cajero, { params: { id: 99999999999 } }))).status, 400);
       assert.equal(await ventasDeLaCaja(), antes);
     });
 
@@ -342,6 +365,38 @@ describe(
       assert.equal(await ventasDeLaCaja(), antes + 1);
       const ligadas = await q("SELECT COUNT(*)::int AS n FROM cuentaabierta WHERE VentaId = ?", [r.body.data.VentaId]);
       assert.equal(ligadas[0].n, 0);
+    });
+
+    test("S7: si alguien anota o quita después de cargarla, el cobro se rechaza", async () => {
+      const id = await cuentaConConsumo("TEST-CTAAB Cambio");
+      const cargadas = await lineasVigentes(id);
+      const antes = await ventasDeLaCaja();
+
+      // Otro cajero anota una cerveza mientras se cobra.
+      const nuevo = (await anotar(admin, id, { ProductoId: ids.producto, Cantidad: 1, Precio: 8000 })).body.data;
+      let r = await confirmar(id, { items: cargadas });
+      assert.equal(r.status, 409);
+      assert.match(r.body.message, /La cuenta cambió desde que la cargaste/);
+      assert.equal((await estadoDe(id)).CuentaAbiertaEstado, "A");
+      assert.equal(await ventasDeLaCaja(), antes);
+
+      // Y si se quita una línea que estaba cargada.
+      const recargadas = await lineasVigentes(id);
+      const quitar = nuevo.items.find((i) => i.CuentaAbiertaItemPrecio === 8000).CuentaAbiertaItemId;
+      await llamar(ctrl.quitarItem, req(admin, { params: { id, itemId: quitar } }));
+      r = await confirmar(id, { items: recargadas });
+      assert.equal(r.status, 409);
+      assert.equal(await ventasDeLaCaja(), antes);
+
+      // Sin la lista de líneas cargadas no se cobra.
+      r = await confirmar(id, { items: null });
+      assert.equal(r.status, 400);
+      assert.equal(await ventasDeLaCaja(), antes);
+
+      // Recargada (la misma lista, en otro orden también vale): se cobra.
+      r = await confirmar(id, { items: [...(await lineasVigentes(id))].reverse() });
+      assert.equal(r.status, 201);
+      assert.equal((await estadoDe(id)).CuentaAbiertaEstado, "C");
     });
 
     test("S8: un cajero no ve ni cambia cuentas de otro local", async () => {

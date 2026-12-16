@@ -18,7 +18,8 @@ function responderError(res, e) {
 
 const idPositivo = (v) => {
   const n = Number(v);
-  return Number.isInteger(n) && n > 0 ? n : null;
+  // Tope del integer de Postgres (más grande, la base daría su propio error).
+  return Number.isInteger(n) && n > 0 && n <= 2147483647 ? n : null;
 };
 
 async function localDe(req, pedido) {

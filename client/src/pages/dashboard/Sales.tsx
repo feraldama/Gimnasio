@@ -136,6 +136,9 @@ export default function Sales() {
     id: number;
     nombre: string;
     credito: boolean;
+    // Líneas de la cuenta cargadas al carrito: si alguien anota o quita algo
+    // antes de facturar, la API rechaza el cobro en vez de dejarlo sin cobrar.
+    itemIds: number[];
   } | null>(null);
   const [showPagoModal, setShowPagoModal] = useState(false);
   const [combos, setCombos] = useState<Combo[]>([]);
@@ -182,10 +185,15 @@ export default function Sales() {
     if (!st?.cuentaAbierta) return;
     const c = st.cuentaAbierta;
     navigate(location.pathname, { replace: true, state: null });
-    setCuentaCobro({ id: c.CuentaAbiertaId, nombre: c.CuentaAbiertaNombre, credito: st.credito });
+    const vigentes = c.items.filter((i) => i.CuentaAbiertaItemAnulado === "N");
+    setCuentaCobro({
+      id: c.CuentaAbiertaId,
+      nombre: c.CuentaAbiertaNombre,
+      credito: st.credito,
+      itemIds: vigentes.map((i) => i.CuentaAbiertaItemId),
+    });
     setCarrito(
-      c.items
-        .filter((i) => i.CuentaAbiertaItemAnulado === "N")
+      vigentes
         .map((i, idx) => {
           const precio = Number(i.CuentaAbiertaItemPrecio);
           const servicio = Number(i.ProductoServicio) === 1;
@@ -686,7 +694,9 @@ export default function Sales() {
             Combo: item.Producto.Combo === "S",
             ComboPrecio: Number(item.Producto.ComboPrecio),
           })),
-          ...(cuentaCobro ? { CuentaAbiertaId: cuentaCobro.id } : {}),
+          ...(cuentaCobro
+            ? { CuentaAbiertaId: cuentaCobro.id, CuentaAbiertaItems: cuentaCobro.itemIds }
+            : {}),
         });
       }
       if (printTicket) {
@@ -813,7 +823,12 @@ export default function Sales() {
       let precioUnitario = 0;
       let precioLabel = "";
       let totalLinea = 0;
-      if (p.servicio) {
+      if (p.precioFijo !== undefined) {
+        // Línea de una cuenta abierta: el precio anotado, como se cobra.
+        precioUnitario = p.precioFijo;
+        precioLabel = "Unidad";
+        totalLinea = p.precioFijo * p.cantidad;
+      } else if (p.servicio) {
         // Servicio (cancha/pelota): precio tipeado por el cajero.
         precioUnitario = p.precioServicio;
         precioLabel = "Servicio";
@@ -1169,8 +1184,9 @@ export default function Sales() {
                             +
                           </button>
                         </div>
-                        {/* El check "Caja" no aplica a servicios (cancha/pelota). */}
-                        {!p.servicio && (
+                        {/* El check "Caja" no aplica a servicios (cancha/pelota) ni a
+                            líneas de una cuenta abierta (su precio anotado es por unidad). */}
+                        {!p.servicio && p.precioFijo === undefined && (
                           <div className="flex items-center mt-1">
                             <input
                               type="checkbox"

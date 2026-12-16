@@ -205,13 +205,30 @@ async function anular(cuentaId, { motivo, usuarioId, local = null }) {
  * Primer paso del cobro, dentro de la transacción de /venta/confirmar y ANTES
  * de crear la venta: bloquea la cuenta (un segundo cobro simultáneo espera y
  * después la encuentra cerrada) y valida que se pueda cobrar así.
- *   credito  la venta va (en parte) a cuenta del cliente; exige un cliente
- *            registrado para poder reclamarle la deuda.
+ *   credito         la venta va (en parte) a cuenta del cliente; exige un
+ *                   cliente registrado para poder reclamarle la deuda.
+ *   itemsCargados   ids de las líneas que el POS cargó al carrito. Si alguien
+ *                   anotó o quitó algo desde entonces, se rechaza: si no, lo
+ *                   anotado después quedaría en una cuenta cerrada sin cobrar.
  */
-async function prepararCobro(conn, cuentaId, { clienteId, localId, credito }) {
+async function prepararCobro(conn, cuentaId, { clienteId, localId, credito, itemsCargados }) {
   const c = await bloquearAbierta(conn, cuentaId);
   if (Number(c.LocalId) !== Number(localId)) {
     throw fallo(400, "La cuenta es de otro local");
+  }
+  const [vigentes] = await conn.query(
+    `SELECT CuentaAbiertaItemId FROM cuentaabiertaitem
+      WHERE CuentaAbiertaId = ? AND CuentaAbiertaItemAnulado = 'N'`,
+    [cuentaId]
+  );
+  const actuales = vigentes.map((r) => Number(r.CuentaAbiertaItemId)).sort((a, b) => a - b);
+  const cargadas = [...new Set(itemsCargados.map(Number))].sort((a, b) => a - b);
+  if (actuales.length !== cargadas.length || actuales.some((id, i) => id !== cargadas[i])) {
+    throw fallo(
+      409,
+      "La cuenta cambió desde que la cargaste (alguien anotó o quitó algo). " +
+        "Volvé a Cuentas abiertas y cobrala de nuevo."
+    );
   }
   if (credito && Number(clienteId) === CLIENTE_SIN_NOMBRE) {
     throw fallo(

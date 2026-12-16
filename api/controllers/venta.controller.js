@@ -272,6 +272,7 @@ exports.confirmar = async (req, res) => {
     Pagos = {},
     Productos = [],
     CuentaAbiertaId,
+    CuentaAbiertaItems,
   } = req.body || {};
 
   // Todos los montos de pago caen en columnas BIGINT (Total, VentaEntrega,
@@ -294,8 +295,21 @@ exports.confirmar = async (req, res) => {
   let cuentaAbiertaId = null;
   if (CuentaAbiertaId !== undefined && CuentaAbiertaId !== null && CuentaAbiertaId !== "") {
     cuentaAbiertaId = Number(CuentaAbiertaId);
-    if (!Number.isInteger(cuentaAbiertaId) || cuentaAbiertaId <= 0) {
+    // Tope del integer de Postgres: más grande, la base respondería con su
+    // propio mensaje de error en vez de este.
+    if (!Number.isInteger(cuentaAbiertaId) || cuentaAbiertaId <= 0 || cuentaAbiertaId > 2147483647) {
       return res.status(400).json({ message: "Cuenta abierta inválida" });
+    }
+    // Las líneas de la cuenta que se cargaron al carrito (ver prepararCobro).
+    if (
+      !Array.isArray(CuentaAbiertaItems) ||
+      CuentaAbiertaItems.some(
+        (x) => !Number.isInteger(Number(x)) || Number(x) <= 0 || Number(x) > 2147483647
+      )
+    ) {
+      return res
+        .status(400)
+        .json({ message: "Faltan las líneas de la cuenta abierta que se cobran" });
     }
   }
 
@@ -316,6 +330,7 @@ exports.confirmar = async (req, res) => {
         clienteId: ClienteId,
         localId: AlmacenOrigenId,
         credito: cuentaCliente > 0,
+        itemsCargados: CuentaAbiertaItems,
       });
     }
 
@@ -368,7 +383,8 @@ exports.confirmar = async (req, res) => {
       console.error("Rollback falló:", rbErr);
     }
     console.error("Error confirmando venta:", err);
-    // Rechazos de la cuenta abierta: 404 (no existe) o 409 (ya cobrada).
+    // Rechazos de la cuenta abierta: 404 (no existe) o 409 (ya cobrada o
+    // cambió desde que se cargó).
     return res.status(err && err.status ? err.status : 400).json({
       success: false,
       message: err && err.message ? err.message : "Error confirmando venta",
