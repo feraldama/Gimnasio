@@ -175,41 +175,6 @@ const Venta = {
     });
   },
 
-  delete: (id) => {
-    return new Promise((resolve, reject) => {
-      // Primero eliminar registros asociados en orden correcto
-      const deleteQueries = [
-        // 1. Eliminar pagos de crédito (ventacreditopago)
-        "DELETE vcp FROM ventacreditopago vcp INNER JOIN ventacredito vc ON vcp.VentaCreditoId = vc.VentaCreditoId WHERE vc.VentaId = ?",
-        // 2. Eliminar registros de crédito (ventacredito)
-        "DELETE FROM ventacredito WHERE VentaId = ?",
-        // 3. Eliminar productos de la venta (ventaproducto)
-        "DELETE FROM ventaproducto WHERE VentaId = ?",
-        // 4. Finalmente eliminar la venta
-        "DELETE FROM venta WHERE VentaId = ?",
-      ];
-
-      // Ejecutar las consultas en secuencia
-      const executeQueries = async () => {
-        try {
-          for (const query of deleteQueries) {
-            await new Promise((resolveQuery, rejectQuery) => {
-              db.query(query, [id], (err, result) => {
-                if (err) return rejectQuery(err);
-                resolveQuery(result);
-              });
-            });
-          }
-          resolve(true);
-        } catch (error) {
-          reject(error);
-        }
-      };
-
-      executeQueries();
-    });
-  },
-
   getAllPaginated: (
     limit,
     offset,
