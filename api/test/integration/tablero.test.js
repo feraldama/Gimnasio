@@ -121,8 +121,10 @@ describe(
       //
       //     Esperado: cobro inicial 300.000 en el mes de la venta y 50.000 en
       //     el mes del cobro. Total cantina del mes = 350.000, no 400.000.
-      const maxV = (await q("SELECT COALESCE(MAX(VentaId),0) AS m FROM venta"))[0].m;
-      ids.venta = Number(maxV) + 1;
+      // El id sale de la secuencia, como en el POS (migración 025): con
+      // MAX(VentaId)+1 choca con una venta creada a la vez por otro test.
+      const sig = (await q("SELECT nextval('venta_ventaid_seq') AS id"))[0];
+      ids.venta = Number(sig.id);
       await q(
         `INSERT INTO venta (VentaId, VentaFecha, ClienteId, AlmacenId, VentaTipo,
             VentaPagoTipo, VentaCantidadProductos, VentaUsuario, VentaNroFactura,
