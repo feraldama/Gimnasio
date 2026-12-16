@@ -1001,7 +1001,8 @@ function ModalAnotar({
       setTimeout(() => buscarRef.current?.focus(), 0);
     } catch (e) {
       setError(mensaje(e, "No se pudo anotar"));
-      if (escrito) setBusqueda(escrito);
+      // Sólo si no se empezó a escribir otra cosa mientras tanto.
+      if (escrito) setBusqueda((actual) => actual || escrito);
     } finally {
       setEnviando(false);
     }
@@ -1098,7 +1099,8 @@ function ModalAnotar({
             aria-activedescendant={sugeridos[activo] ? `anotar-resultado-${sugeridos[activo].ProductoId}` : undefined}
             aria-label="Buscar producto"
           />
-          {errorCatalogo && <p className="mt-1 text-sm text-danger-700">{errorCatalogo}</p>}
+          {/* Con un catálogo anterior se sigue buscando en ese: sin aviso. */}
+          {errorCatalogo && catalogoCargado === null && <p className="mt-1 text-sm text-danger-700">{errorCatalogo}</p>}
           <p className="mt-1 text-xs text-text-muted">
             {cantidadBuscada
               ? termino

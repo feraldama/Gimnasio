@@ -131,6 +131,20 @@ const q = (sql, p) => new Promise((res, rej) => db.query(sql, p || [], (e, r) =>
     await modal.getByRole("alert").waitFor();
     chequear("si anotar falla, lo escrito vuelve a la caja", (await buscar.inputValue()) === "2 grip");
     await p.unroute("**/cuentas-abiertas/*/items", anotarFalla);
+    // Si mientras tanto se escribió otra cosa, no se pisa.
+    const anotarFallaLento = async (r) => {
+      if (r.request().method() !== "POST") return r.continue();
+      await pausa(1500);
+      await r.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ message: "Falla de prueba" }) });
+    };
+    await p.route("**/cuentas-abiertas/*/items", anotarFallaLento);
+    await buscar.press("Enter");
+    await buscar.fill("coca");
+    await modal.getByRole("alert").waitFor();
+    await pausa(300);
+    chequear("si anotar falla y ya se escribió otra cosa, no se pisa", (await buscar.inputValue()) === "coca");
+    await p.unroute("**/cuentas-abiertas/*/items", anotarFallaLento);
+    await buscar.fill("");
     await buscar.fill("grip");
     await pausa(300);
     await modal.getByRole("option", { name: /GRIP X UNID/ }).getByRole("button", { name: "Otro precio" }).click();
@@ -195,9 +209,16 @@ const q = (sql, p) => new Promise((res, rej) => db.query(sql, p || [], (e, r) =>
     chequear("base: líneas = cancha 30.000 + 2 munich 15.000", JSON.stringify(lineas.map((l) => [l.ProductoId, Number(l.c), Number(l.t)])) === JSON.stringify([[1, 1, 30000], [7, 2, 15000]]));
 
     // ================= B) Pasar a su cuenta =================
+    // Si refrescar el catálogo falla, se sigue con el que había y sin aviso.
+    const catalogoFalla = (r) => r.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ message: "Falla de prueba" }) });
+    await p.route("**/productos/all**", catalogoFalla);
     await p.getByLabel("Buscar o abrir cuenta").fill("E2E Gary");
     await p.getByRole("button", { name: "Abrir cuenta “E2E Gary”" }).click();
     const m2 = p.getByRole("dialog");
+    await pausa(800);
+    chequear("refresco del catálogo fallido: sin aviso de error (se usa el que había)",
+      (await m2.getByText(/No se pudo cargar el catálogo|Falla de prueba|status code 500/).count()) === 0);
+    await p.unroute("**/productos/all**", catalogoFalla);
     await m2.getByLabel("Buscar producto").fill("grip");
     await pausa(300);
     await m2.getByLabel("Buscar producto").press("Enter");
