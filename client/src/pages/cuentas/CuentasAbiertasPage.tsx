@@ -44,6 +44,7 @@ import {
   normalizar,
   separarCantidad,
 } from "../../utils/cuentasAbiertasBusqueda";
+import { agruparLineas } from "../../utils/cuentasAbiertasLineas";
 
 /**
  * Cuentas abiertas: el "cuaderno" de torneos en el sistema.
@@ -338,6 +339,9 @@ export default function CuentasAbiertasPage() {
         <ModalAnotar
           cuenta={cuentas.find((x) => x.CuentaAbiertaId === anotando.CuentaAbiertaId) || anotando}
           localId={Number(user?.LocalId) || null}
+          puedeDeshacer={puedeEditar}
+          puedeCobrar={puedeCobrar}
+          onCobrar={(c, credito) => cobrar(c, credito)}
           onAnotado={actualizar}
           onClose={cerrarAnotar}
         />
@@ -415,23 +419,30 @@ function TarjetaCuenta({
 
       <ul className="flex-1 divide-y divide-border px-3">
         {c.items.length === 0 && <li className="py-3 text-sm text-text-muted">Sin anotaciones todavía.</li>}
-        {c.items.map((i) => {
-          const texto = `${i.CuentaAbiertaItemCantidad} × ${i.ProductoNombre || `Producto ${i.ProductoId}`}`;
+        {/* Mismo producto y precio, en una línea ("4 × MUNICH"); el detalle
+            muestra cada anotación. La ✕ quita la última anotación del grupo. */}
+        {agruparLineas(c.items).map((g) => {
+          const i = g.ultimo;
+          const texto = `${g.cantidad} × ${g.nombre}`;
+          const textoUltima = `${i.CuentaAbiertaItemCantidad} × ${g.nombre}`;
+          const titulo =
+            g.itemIds.length > 1
+              ? `${g.itemIds.length} anotaciones · la última: ${i.UsuarioId} · ${hora(i.CuentaAbiertaItemFecha)}`
+              : `Anotó ${i.UsuarioId} · ${hora(i.CuentaAbiertaItemFecha)}`;
           return (
             <li key={i.CuentaAbiertaItemId} className="flex items-center justify-between gap-2 py-1.5 text-sm">
-              <span className="min-w-0 truncate text-text" title={`Anotó ${i.UsuarioId} · ${hora(i.CuentaAbiertaItemFecha)}`}>
+              <span className="min-w-0 truncate text-text" title={titulo}>
                 {texto}
               </span>
               <span className="flex items-center gap-1">
-                <span className="font-num text-text-muted">
-                  {formatMiles(i.CuentaAbiertaItemCantidad * i.CuentaAbiertaItemPrecio)}
-                </span>
+                <span className="font-num text-text-muted">{formatMiles(g.total)}</span>
                 {puedeEditar && (
                   <button
                     type="button"
-                    onClick={() => onQuitar(i.CuentaAbiertaItemId, texto)}
+                    onClick={() => onQuitar(i.CuentaAbiertaItemId, textoUltima)}
                     className="rounded p-0.5 text-text-muted hover:bg-danger-50 hover:text-danger-700"
-                    aria-label={`Quitar ${texto}`}
+                    aria-label={g.itemIds.length > 1 ? `Quitar la última anotación: ${textoUltima}` : `Quitar ${texto}`}
+                    title={g.itemIds.length > 1 ? `Quitar la última anotación (${textoUltima})` : undefined}
                   >
                     <XMarkIcon className="h-4 w-4" />
                   </button>
@@ -533,11 +544,17 @@ function Modal({
 function ModalAnotar({
   cuenta,
   localId,
+  puedeDeshacer,
+  puedeCobrar,
+  onCobrar,
   onAnotado,
   onClose,
 }: {
   cuenta: CuentaAbierta;
   localId: number | null;
+  puedeDeshacer: boolean;
+  puedeCobrar: boolean;
+  onCobrar: (c: CuentaAbierta, credito: boolean) => void;
   onAnotado: (c: CuentaAbierta) => void;
   onClose: () => void;
 }) {
@@ -552,6 +569,9 @@ function ModalAnotar({
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [ultimo, setUltimo] = useState<string | null>(null);
+  // Línea recién anotada, para "Deshacer" sin buscarla en la tarjeta.
+  const [ultimoItemId, setUltimoItemId] = useState<number | null>(null);
+  const [deshecho, setDeshecho] = useState<string | null>(null);
   const buscarRef = useRef<HTMLInputElement>(null);
   const precioRef = useRef<HTMLInputElement>(null);
 
@@ -601,7 +621,14 @@ function ModalAnotar({
     setEnviando(true);
     setError(null);
     try {
-      onAnotado(await anotarEnCuenta(cuenta.CuentaAbiertaId, body));
+      const antes = new Set(cuenta.items.map((i) => i.CuentaAbiertaItemId));
+      const c = await anotarEnCuenta(cuenta.CuentaAbiertaId, body);
+      onAnotado(c);
+      const nuevas = c.items
+        .filter((i) => i.CuentaAbiertaItemAnulado === "N" && !antes.has(i.CuentaAbiertaItemId))
+        .map((i) => i.CuentaAbiertaItemId);
+      setUltimoItemId(nuevas.length ? Math.max(...nuevas) : null);
+      setDeshecho(null);
       setUltimo(texto);
       setElegido(null);
       setCantidad("1");
@@ -625,6 +652,24 @@ function ModalAnotar({
       { ProductoId: elegido.ProductoId, Cantidad: cant, Precio: prec },
       `${cant} × ${elegido.ProductoNombre}`,
     );
+  };
+
+  /** Quita lo recién anotado (queda registrado quién lo quitó). */
+  const deshacer = async () => {
+    if (!ultimoItemId || !ultimo) return;
+    setEnviando(true);
+    setError(null);
+    try {
+      onAnotado(await quitarDeCuenta(cuenta.CuentaAbiertaId, ultimoItemId));
+      setDeshecho(ultimo);
+      setUltimo(null);
+      setUltimoItemId(null);
+      setTimeout(() => buscarRef.current?.focus(), 0);
+    } catch (e) {
+      setError(mensaje(e, "No se pudo deshacer"));
+    } finally {
+      setEnviando(false);
+    }
   };
 
   // Un toque: anota al precio del producto (la cantidad, si se escribió sólo
@@ -782,16 +827,43 @@ function ModalAnotar({
       )}
 
       {error && <p className="text-sm text-danger-700">{error}</p>}
-      {ultimo && !error && <p className="text-sm text-success-700">Anotado: {ultimo}</p>}
+      {ultimo && !error && (
+        <p className="flex items-center gap-3 text-sm text-success-700">
+          <span>Anotado: {ultimo}</span>
+          {puedeDeshacer && ultimoItemId && (
+            <button
+              type="button"
+              className="text-xs font-medium text-brand-700 hover:underline disabled:opacity-50"
+              onClick={deshacer}
+              disabled={enviando}
+            >
+              Deshacer
+            </button>
+          )}
+        </p>
+      )}
+      {deshecho && !ultimo && !error && <p className="text-sm text-text-muted">Quitado: {deshecho}</p>}
 
       <div className="flex items-center justify-between border-t border-border pt-3 text-sm">
         <span className="text-text-muted">
           {cuenta.items.length} {cuenta.items.length === 1 ? "línea" : "líneas"} · total{" "}
           <span className="font-num font-semibold text-text-strong">Gs. {formatMiles(cuenta.total)}</span>
         </span>
-        <Button variant="ghost" onClick={onClose} disabled={enviando}>
-          Listo
-        </Button>
+        <div className="flex items-center gap-2">
+          {puedeCobrar && cuenta.total > 0 && (
+            <>
+              <Button size="sm" variant="secondary" disabled={enviando} onClick={() => onCobrar(cuenta, true)}>
+                Pasar a su cuenta
+              </Button>
+              <Button size="sm" variant="success" leftIcon={BanknotesIcon} disabled={enviando} onClick={() => onCobrar(cuenta, false)}>
+                Cobrar
+              </Button>
+            </>
+          )}
+          <Button variant="ghost" onClick={onClose} disabled={enviando}>
+            Listo
+          </Button>
+        </div>
       </div>
     </Modal>
   );

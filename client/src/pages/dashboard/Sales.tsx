@@ -34,6 +34,7 @@ import {
   diferenciasCuenta,
   type LineaComparable,
 } from "../../utils/cuentaAbiertaDiferencias";
+import { agruparLineas } from "../../utils/cuentasAbiertasLineas";
 import {
   formatMiles,
   generatePresupuestoPDF,
@@ -204,18 +205,20 @@ export default function Sales() {
         total: Number(i.CuentaAbiertaItemPrecio) * Number(i.CuentaAbiertaItemCantidad),
       })),
     });
+    // Mismo producto al mismo precio, en una sola línea del carrito
+    // ("1 × MUNICH" + "3 × MUNICH" → 4); itemIds lleva igual todas.
     setCarrito(
-      vigentes
-        .map((i, idx) => {
-          const precio = Number(i.CuentaAbiertaItemPrecio);
-          const servicio = Number(i.ProductoServicio) === 1;
+      agruparLineas(vigentes)
+        .map((g, idx) => {
+          const precio = g.precio;
+          const servicio = Number(g.ultimo.ProductoServicio) === 1;
           return {
-            id: i.ProductoId,
-            nombre: i.ProductoNombre || `Producto ${i.ProductoId}`,
+            id: g.productoId,
+            nombre: g.nombre,
             precio,
-            imagen: resolveProductoImagen(i.ProductoId, false),
+            imagen: resolveProductoImagen(g.productoId, false),
             stock: 0,
-            cantidad: Number(i.CuentaAbiertaItemCantidad),
+            cantidad: g.cantidad,
             caja: false,
             cartItemId: Date.now() + idx + Math.random(),
             precioVenta: precio,
