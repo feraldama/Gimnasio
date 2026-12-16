@@ -136,7 +136,7 @@
       <li><a href="#error-cobro">Si te equivocaste al cobrar</a></li>
       <li><a href="#cerradas">Revisar las cuentas cerradas</a></li>
       <li><a href="#faq">Preguntas frecuentes</a></li>
-      <li><a href="#permisos">Para el administrador: permisos</a></li>
+      <li><a href="#permisos">Para el administrador: local y permisos</a></li>
     </ol>
   </nav>
 
@@ -214,7 +214,7 @@
     <ul>
       <li>Si un producto se anotó varias veces al mismo precio, la tarjeta lo junta en una línea, por ejemplo <strong>4 × Munich</strong>.</li>
       <li>La <span class="ui">✕</span> al lado de una línea la quita. Si la línea junta varias anotaciones, la ✕ quita la última.</li>
-      <li>Tocando el nombre de la cuenta podés cambiarlo.</li>
+      <li>Con el lápiz que está al lado del nombre podés cambiarlo.</li>
     </ul>
     <p><span class="ui">Ver detalle</span> muestra todo lo que pasó con la cuenta: cada anotación, quién la hizo y a qué hora, y lo que se quitó (tachado, con quién lo quitó).</p>
     <figure>
@@ -240,7 +240,7 @@
       <dt>"El carrito no coincide con lo anotado"</dt>
       <dd>Si sacaste o cambiaste algo del carrito, al apretar <span class="ui">Pagar</span> el sistema te muestra la diferencia. Elegí <span class="ui">Volver al carrito</span> para revisarlo, o <span class="ui">Cobrar igual</span> si el cambio es correcto.</dd>
       <dt>"La cuenta cambió desde que la cargaste"</dt>
-      <dd>Pasa si, mientras cobrabas, otro cajero anotó o quitó algo en esa cuenta. El cobro no se hace. Volvé a Cuentas abiertas y tocá <span class="ui">Cobrar</span> de nuevo: se carga con lo último anotado.</dd>
+      <dd>Pasa si, mientras cobrabas, otro cajero anotó o quitó algo en esa cuenta. El cobro no se hace, para que no se pierda nada. Tocá <span class="ui">Recargar la cuenta</span>: el carrito se carga con lo último anotado, sin salir de Ventas, y cobrás de nuevo. Si justo esa cuenta se cobró o se anuló mientras tanto, el sistema te lo dice y te lleva a Cuentas abiertas.</dd>
     </dl>
     <p>Si al final no vas a cobrar, tocá <span class="ui">Volver a cuentas</span>: la cuenta sigue abierta como estaba.</p>
   </section>
@@ -315,7 +315,7 @@
       <dt>¿Si cambia el precio de un producto, cambia lo que ya anoté?</dt>
       <dd>No. Cada línea guarda el precio del momento en que se anotó.</dd>
       <dt>¿Veo las cuentas de otro local?</dt>
-      <dd>No. Cada local ve y maneja sólo sus cuentas.</dd>
+      <dd>No. Cada local ve y maneja sólo sus cuentas. El administrador elige qué local ver (ver <a href="#permisos">Para el administrador</a>).</dd>
       <dt>¿Las anotaciones se pueden borrar?</dt>
       <dd>No se borran. Lo que se quita queda tachado en el detalle, con quién lo quitó y cuándo, para poder revisarlo después.</dd>
       <dt>¿Qué pasa con las cuentas que quedan abiertas al cerrar la caja?</dt>
@@ -324,7 +324,10 @@
   </section>
 
   <section id="permisos">
-    <h2>11. Para el administrador: permisos</h2>
+    <h2>11. Para el administrador: local y permisos</h2>
+    <h3>Elegir el local</h3>
+    <p>Los usuarios administradores no tienen un local fijo. Al entrar a Cuentas abiertas, arriba a la derecha aparece <span class="ui">Local</span>: elegí <strong>SALON</strong> o <strong>GIMNASIO</strong> para ver y manejar las cuentas de ese local, abiertas y cerradas. Las cuentas que abras quedan en el local elegido. El sistema recuerda el último local que elegiste en esa computadora.</p>
+    <h3>Permisos</h3>
     <p>La pantalla usa el permiso <span class="ui">CUENTASABIERTAS</span>. Viene habilitado completo para el perfil Administrador y para los perfiles que pueden usar Ventas. Se cambia desde los perfiles, como cualquier otro permiso.</p>
     <div class="table-wrap">
       <table>
