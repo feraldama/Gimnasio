@@ -19,6 +19,40 @@ export function resumenCerradas(cuentas: CuentaCerrada[]) {
   return { cobradas: grupo("C"), credito: grupo("R"), anuladas: grupo("X") };
 }
 
+/** Cómo se cobró la venta de una cuenta cerrada (la API lo saca de la caja). */
+export interface PagosCuenta {
+  efectivo: number;
+  pos: number;
+  voucher: number;
+  transferencia: number;
+  /** Lo que se pasó a la cuenta del cliente. */
+  credito: number;
+}
+
+const FORMAS: [keyof PagosCuenta, string][] = [
+  ["efectivo", "Efectivo"],
+  ["transferencia", "Transferencia"],
+  ["pos", "POS"],
+  ["voucher", "Voucher"],
+  ["credito", "A su cuenta"],
+];
+
+/** Las formas de pago usadas, en orden fijo, para mostrar "Efectivo 10.000 · Transferencia 88.000". */
+export function partesPago(pagos: PagosCuenta | null | undefined): { forma: string; monto: number }[] {
+  if (!pagos) return [];
+  return FORMAS.filter(([k]) => Number(pagos[k]) > 0).map(([k, forma]) => ({ forma, monto: Number(pagos[k]) }));
+}
+
+/** Total del día por forma de pago (para el cierre); las anuladas no tienen pagos. */
+export function sumarPagos(cuentas: { pagos?: PagosCuenta | null }[]): PagosCuenta {
+  const suma: PagosCuenta = { efectivo: 0, pos: 0, voucher: 0, transferencia: 0, credito: 0 };
+  for (const c of cuentas) {
+    if (!c.pagos) continue;
+    for (const [k] of FORMAS) suma[k] += Number(c.pagos[k]) || 0;
+  }
+  return suma;
+}
+
 /** "AAAA-MM-DD" del día en la hora de la compu (toISOString daría el de UTC). */
 export function diaLocal(d: Date = new Date()): string {
   const pad = (n: number) => String(n).padStart(2, "0");

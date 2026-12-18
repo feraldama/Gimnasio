@@ -102,7 +102,30 @@ function totalCuentaConCombos(items, combos = []) {
   return total;
 }
 
+// Grupo del ingreso de caja de una venta → forma de pago (ventaTx.js). El
+// efectivo va en el grupo 1 si la venta es de contado y en el 3 si es a crédito.
+const FORMA_DE_GRUPO = { 1: "efectivo", 3: "efectivo", 4: "pos", 5: "voucher", 6: "transferencia" };
+
+/**
+ * Cómo se cobró una venta: monto por forma de pago, desde sus ingresos de
+ * caja (sin los cobros de crédito posteriores). Lo que no entró a caja se
+ * pasó a la cuenta del cliente.
+ * @param {{grupo: number, monto: number|string}[]} movimientos
+ * @param {number|string} totalVenta
+ */
+function resumirPagos(movimientos, totalVenta) {
+  const pagos = { efectivo: 0, pos: 0, voucher: 0, transferencia: 0, credito: 0 };
+  for (const m of movimientos) {
+    const forma = FORMA_DE_GRUPO[Number(m.grupo)];
+    if (forma) pagos[forma] += Number(m.monto) || 0;
+  }
+  const entro = pagos.efectivo + pagos.pos + pagos.voucher + pagos.transferencia;
+  pagos.credito = Math.max(0, (Number(totalVenta) || 0) - entro);
+  return pagos;
+}
+
 module.exports = {
+  resumirPagos,
   totalConCombo,
   totalCuentaConCombos,
   validarNombre,

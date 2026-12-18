@@ -15,7 +15,7 @@
 // Errores de negocio: objetos { status, message } (los pasa sendError tal
 // cual; ver utils/errors.js).
 const db = require("../config/db");
-const { totalCuentaConCombos } = require("../utils/cuentaAbierta");
+const { resumirPagos, totalCuentaConCombos } = require("../utils/cuentaAbierta");
 
 const ESTADOS = { ABIERTA: "A", COBRADA: "C", CREDITO: "R", ANULADA: "X" };
 const CLIENTE_SIN_NOMBRE = 1;
@@ -127,7 +127,36 @@ async function listar({ localId, estados = [ESTADOS.ABIERTA], cierre = null }) {
           ORDER BY c.CuentaAbiertaId`,
     cierre ? [localId, estados, cierre, cierre] : [localId, estados]
   );
-  return conItems(cuentas, { incluirAnulados: false });
+  const conLineas = await conItems(cuentas, { incluirAnulados: false });
+  return cierre ? conPagos(conLineas) : conLineas;
+}
+
+/**
+ * Agrega a cada cuenta cerrada cómo se cobró su venta (utils/cuentaAbierta.resumirPagos);
+ * null si no tiene venta (anulada). Los cobros de crédito posteriores llevan
+ * el mismo VentaId pero no son del cobro de la cuenta: se dejan afuera, como
+ * en movimientosDia.
+ */
+async function conPagos(cuentas) {
+  const ventaIds = cuentas.map((c) => c.VentaId).filter((v) => v != null);
+  if (ventaIds.length === 0) return cuentas.map((c) => ({ ...c, pagos: null }));
+  const [ventas] = await db
+    .promise()
+    .query("SELECT VentaId, Total FROM venta WHERE VentaId = ANY(?::int[])", [ventaIds]);
+  // Ojo: config/db.js reescribe "<col> LIKE"; un "NOT LIKE" suelto lo rompe.
+  const [movs] = await db.promise().query(
+    `SELECT r.VentaId, r.TipoGastoGrupoId AS grupo, r.RegistroDiarioCajaMonto AS monto
+       FROM registrodiariocaja r
+      WHERE r.VentaId = ANY(?::int[]) AND r.TipoGastoId = 2
+        AND NOT (r.RegistroDiarioCajaDetalle LIKE 'Cobro Crédito%')`,
+    [ventaIds]
+  );
+  return cuentas.map((c) => {
+    const venta = ventas.find((v) => Number(v.VentaId) === Number(c.VentaId));
+    if (!venta) return { ...c, pagos: null };
+    const propios = movs.filter((m) => Number(m.VentaId) === Number(c.VentaId));
+    return { ...c, pagos: resumirPagos(propios, venta.Total) };
+  });
 }
 
 /**
@@ -170,7 +199,9 @@ async function obtener(cuentaId, local = null) {
   );
   if (!cuentas[0]) throw fallo(404, "La cuenta no existe");
   verificarLocal(cuentas[0], local);
-  return (await conItems(cuentas, { incluirAnulados: true }))[0];
+  const conLineas = await conItems(cuentas, { incluirAnulados: true });
+  // Cerrada: también cómo se cobró, para el detalle (las abiertas no cambian).
+  return (cuentas[0].CuentaAbiertaEstado === ESTADOS.ABIERTA ? conLineas : await conPagos(conLineas))[0];
 }
 
 async function validarCliente(conn, clienteId) {

@@ -1,7 +1,7 @@
 // Historial de cuentas cerradas. Correr con: pnpm test.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { diaLocal, resumenCerradas } from "../src/utils/cuentasAbiertasHistorial.ts";
+import { diaLocal, resumenCerradas, partesPago, sumarPagos } from "../src/utils/cuentasAbiertasHistorial.ts";
 
 test("resumen del día: cobradas, a crédito y anuladas, con cantidad y total", () => {
   const r = resumenCerradas([
@@ -63,4 +63,29 @@ test("resumen de las de días anteriores: cantidad y total", () => {
     { cantidad: 2, total: 38000 },
   );
   assert.deepEqual(resumenDiasAnteriores([cta(3, new Date(2026, 11, 16), 99)], hoy), { cantidad: 0, total: 0 });
+});
+
+test("partesPago: sólo las formas usadas, en orden fijo; sin pagos, nada", () => {
+  const pagos = { efectivo: 10000, pos: 0, voucher: 0, transferencia: 88000, credito: 0 };
+  assert.deepEqual(partesPago(pagos), [
+    { forma: "Efectivo", monto: 10000 },
+    { forma: "Transferencia", monto: 88000 },
+  ]);
+  assert.deepEqual(partesPago({ efectivo: 0, pos: 2000, voucher: 1000, transferencia: 0, credito: 12000 }), [
+    { forma: "POS", monto: 2000 },
+    { forma: "Voucher", monto: 1000 },
+    { forma: "A su cuenta", monto: 12000 },
+  ]);
+  assert.deepEqual(partesPago(null), []);
+  assert.deepEqual(partesPago(undefined), []);
+});
+
+test("sumarPagos: total del día por forma de pago, sin las anuladas", () => {
+  const cuentas = [
+    { pagos: { efectivo: 10000, pos: 0, voucher: 0, transferencia: 88000, credito: 0 } },
+    { pagos: { efectivo: 5000, pos: 0, voucher: 0, transferencia: 0, credito: 15000 } },
+    { pagos: null },
+    {},
+  ];
+  assert.deepEqual(sumarPagos(cuentas), { efectivo: 15000, pos: 0, voucher: 0, transferencia: 88000, credito: 15000 });
 });

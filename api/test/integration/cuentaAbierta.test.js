@@ -607,6 +607,43 @@ describe(
       assert.equal(r.status, 404);
     });
 
+    test("S20: las cerradas traen cómo se cobró (sin los cobros de crédito posteriores)", async () => {
+      const hoy = (await q("SELECT to_char(CURRENT_DATE, 'YYYY-MM-DD') AS d"))[0].d;
+      const mixta = await cuentaConConsumo("TEST-CTAAB PAGO MIXTO");
+      const v1 = await confirmar(mixta, { pagos: { Efectivo: 10000, Transferencia: 30000 } });
+      assert.equal(v1.status, 201, v1.body.message);
+      const credito = await cuentaConConsumo("TEST-CTAAB PAGO CREDITO");
+      const v2 = await confirmar(credito, { clienteId: ids.cliente, pagos: { Efectivo: 5000, CuentaCliente: 35000 } });
+      assert.equal(v2.status, 201, v2.body.message);
+      // Un cobro del crédito más tarde no cambia cómo se cobró la cuenta.
+      await q(
+        `INSERT INTO registrodiariocaja (CajaId, RegistroDiarioCajaFecha, TipoGastoId, TipoGastoGrupoId,
+           RegistroDiarioCajaDetalle, RegistroDiarioCajaMonto, UsuarioId, VentaId)
+         VALUES (?, NOW(), 2, 1, ?, 35000, ?, ?)`,
+        [ids.caja, `Cobro Crédito Efectivo N°: ${v2.body.data.VentaId}`, cajero.id, v2.body.data.VentaId]
+      );
+      try {
+        const r = await llamar(ctrl.listar, req(cajero, { query: { estado: "C,R,X", fecha: hoy } }));
+        assert.equal(r.status, 200);
+        const de = (id) => r.body.data.find((c) => c.CuentaAbiertaId === id);
+        assert.deepEqual(de(mixta).pagos, { efectivo: 10000, pos: 0, voucher: 0, transferencia: 30000, credito: 0 });
+        assert.deepEqual(de(credito).pagos, { efectivo: 5000, pos: 0, voucher: 0, transferencia: 0, credito: 35000 });
+        // El detalle (obtener) dice lo mismo.
+        const det = await llamar(ctrl.obtener, req(cajero, { params: { id: mixta } }));
+        assert.deepEqual(det.body.data.pagos, de(mixta).pagos);
+        // Las anuladas no tienen venta ni pagos.
+        const anulada = r.body.data.find((c) => c.CuentaAbiertaEstado === "X");
+        if (anulada) assert.equal(anulada.pagos, null);
+        // Las abiertas no cambian: sin pagos.
+        const abiertas = await llamar(ctrl.listar, req(cajero));
+        assert.ok(abiertas.body.data.every((c) => !("pagos" in c)));
+      } finally {
+        await q("DELETE FROM registrodiariocaja WHERE VentaId = ? AND RegistroDiarioCajaDetalle LIKE 'Cobro Crédito%'", [
+          v2.body.data.VentaId,
+        ]);
+      }
+    });
+
     test("S16 historial: cerradas de un día, las últimas primero, sólo del local", async () => {
       const dia = async (sql) => (await q(`SELECT to_char(${sql}, 'YYYY-MM-DD') AS d`))[0].d;
       const hoy = await dia("CURRENT_DATE");
@@ -636,6 +673,7 @@ describe(
       const c1 = propias[1];
       assert.equal(c1.CuentaAbiertaEstado, "X");
       assert.equal(c1.CuentaAbiertaMotivo, "cargada dos veces");
+      assert.equal(c1.pagos, null, "anulada: sin venta ni pagos");
       assert.equal(c1.CuentaAbiertaUsuarioCierre, cajero.id);
       assert.equal(c1.total, 10000);
       assert.equal(c1.items.length, 1);

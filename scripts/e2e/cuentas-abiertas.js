@@ -9,7 +9,7 @@
 //   E) caja única, "Más usados", "3" + botón, "2 grip", cancha a mano, nombre
 //      repetido.
 //   F) Deshacer, líneas agrupadas en la tarjeta y el POS, cobrar desde Anotar.
-//   G) historial de cerradas: estado, venta, resumen, buscador, detalle, otro día.
+//   G) historial de cerradas: estado, venta, forma de pago, resumen, buscador, detalle, otro día.
 //   H) administrador sin local: elige el local, ve, abre y anota en ese local.
 //   I) cuentas de días anteriores: primero, con etiqueta "Abierta ayer" /
 //      "Abierta hace N días" y el aviso arriba (no en Cerradas).
@@ -498,12 +498,18 @@ const q = (sql, p) => new Promise((res, rej) => db.query(sql, p || [], (e, r) =>
       (await tG.getByText(`por ${USUARIO}`).count()) >= 1);
     chequear("G: Gary aparece como 'A su cuenta'", (await cerrada("E2E Gary").first().getByText("A su cuenta", { exact: true }).count()) === 1);
     chequear("G: hay resumen del día", (await p.getByText(/Cobradas: \d+ · Gs\./).count()) === 1);
+    chequear("G: la tarjeta dice cómo se cobró (Fede: efectivo 30.000)", (await tG.getByText(/^Efectivo 30\.000$/).count()) >= 1);
+    chequear("G: lo pasado a su cuenta también (Gary: 20.000)",
+      (await cerrada("E2E Gary").first().getByText(/^A su cuenta 20\.000$/).count()) >= 1);
+    chequear("G: el resumen suma por forma de pago", (await p.getByText(/Por forma de pago: .*Efectivo Gs\. [\d.]+/).count()) === 1);
+    chequear("G: la pestaña dice Cuentas abiertas", (await p.title()) === "Cuentas abiertas");
     await shot("G-cerradas.png");
     await p.getByLabel("Buscar cuenta cerrada").fill("E2E Fe");
     chequear("G: el buscador filtra", (await cerrada("E2E Gary").count()) === 0 && (await cerrada("E2E Fede").count()) === 1);
     await tG.getByRole("button", { name: "Ver detalle" }).click();
     const mG = p.getByRole("dialog");
     await mG.waitFor();
+    chequear("G: el detalle dice cómo se cobró", (await mG.getByText(/^Cobro: Efectivo 30\.000$/).count()) >= 1);
     chequear("G: el detalle muestra quién cerró y lo quitado", (await mG.getByText(new RegExp(`cerrada .* por ${USUARIO}`)).count()) === 1 &&
       (await mG.getByText(`Quitó ${USUARIO}`).count()) >= 1);
     await shot("G-historial.png");

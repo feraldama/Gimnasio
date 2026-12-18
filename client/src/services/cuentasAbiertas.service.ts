@@ -1,3 +1,4 @@
+import type { PagosCuenta } from "../utils/cuentasAbiertasHistorial";
 import api from "./api";
 import type { AxiosError } from "axios";
 
@@ -36,6 +37,8 @@ export interface CuentaAbierta {
   items: CuentaAbiertaItem[];
   /** Suma de las líneas no quitadas. */
   total: number;
+  /** Sólo en las cerradas: cómo se cobró la venta (null si se anuló). */
+  pagos?: PagosCuenta | null;
 }
 
 const falla = (error: unknown, mensaje: string) => {

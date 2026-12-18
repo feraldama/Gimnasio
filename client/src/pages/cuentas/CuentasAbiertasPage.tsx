@@ -52,8 +52,11 @@ import {
   antiguedad,
   diaLocal,
   ordenarPorAntiguedad,
+  partesPago,
   resumenCerradas,
   resumenDiasAnteriores,
+  sumarPagos,
+  type PagosCuenta,
 } from "../../utils/cuentasAbiertasHistorial";
 
 /**
@@ -599,6 +602,7 @@ function HistorialCerradas({
   }, [cargar]);
 
   const r = resumenCerradas(cuentas);
+  const porForma = partesPago(sumarPagos(cuentas));
   const visibles = filtrarCuentas(filtro, cuentas);
 
   return (
@@ -635,6 +639,18 @@ function HistorialCerradas({
           {" · "}A su cuenta: {r.credito.cantidad} · Gs.{" "}
           <span className="font-num">{formatMiles(r.credito.total)}</span>
           {" · "}Anuladas: {r.anuladas.cantidad}
+          {porForma.length > 0 && (
+            <>
+              <br />
+              Por forma de pago:{" "}
+              {porForma.map((x, i) => (
+                <span key={x.forma}>
+                  {i > 0 && " · "}
+                  {x.forma} Gs. <span className="font-num font-medium text-text-strong">{formatMiles(x.monto)}</span>
+                </span>
+              ))}
+            </>
+          )}
         </p>
       )}
 
@@ -694,6 +710,7 @@ function HistorialCerradas({
                   ))}
                 </ul>
                 <div className="border-t border-border p-3 text-xs text-text-muted">
+                  <PagosTexto pagos={c.pagos} className="mb-1 block text-sm text-text" />
                   {c.VentaId ? `Venta N° ${c.VentaId}` : ""}
                   {c.CuentaAbiertaMotivo ? `Motivo: ${c.CuentaAbiertaMotivo}` : ""}
                   {` · abierta ${hora(c.CuentaAbiertaFecha)} por ${c.UsuarioId}`}
@@ -1312,6 +1329,23 @@ const ESTADO_TEXTO: Record<string, string> = {
 };
 
 /** Todo lo anotado, también lo quitado, con quién y cuándo. */
+/** "Efectivo 10.000 · Transferencia 88.000": cómo se cobró una cuenta cerrada. */
+function PagosTexto({ pagos, prefijo = "", className }: { pagos?: PagosCuenta | null; prefijo?: string; className?: string }) {
+  const partes = partesPago(pagos);
+  if (partes.length === 0) return null;
+  return (
+    <span className={className}>
+      {prefijo}
+      {partes.map((x, i) => (
+        <span key={x.forma}>
+          {i > 0 && " · "}
+          {x.forma} <span className="font-num font-medium text-text-strong">{formatMiles(x.monto)}</span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
 function ModalDetalle({ cuenta: c, onClose }: { cuenta: CuentaAbierta; onClose: () => void }) {
   return (
     <Modal titulo={`Cuenta de ${c.CuentaAbiertaNombre}`} onClose={onClose} ancho="max-w-2xl">
@@ -1324,6 +1358,7 @@ function ModalDetalle({ cuenta: c, onClose }: { cuenta: CuentaAbierta; onClose: 
           ? ` · cerrada ${hora(c.CuentaAbiertaCierre)} por ${c.CuentaAbiertaUsuarioCierre || "?"}`
           : ""}
       </div>
+      <PagosTexto pagos={c.pagos} prefijo="Cobro: " className="block text-sm text-text" />
       <table className="w-full text-sm">
         <thead>
           <tr className="text-left text-xs uppercase tracking-wider text-text-muted">

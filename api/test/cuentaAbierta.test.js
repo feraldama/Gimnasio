@@ -7,6 +7,7 @@ const {
   validarMotivoAnulacion,
   validarDia,
   totalCuentaConCombos,
+  resumirPagos,
 } = require("../utils/cuentaAbierta");
 
 test("nombre: se recorta y es obligatorio", () => {
@@ -91,4 +92,33 @@ test("total con combos: nunca más que lo anotado y sin las líneas quitadas", (
   assert.equal(totalCuentaConCombos([munich(1), munich(1, 8000, { CuentaAbiertaItemAnulado: "S" })], combos), 8000);
   // Totales que llegan como texto desde la base.
   assert.equal(totalCuentaConCombos([munich("1", "8000"), munich("1", "8000")], [{ ProductoId: "7", ComboCantidad: "2", ComboPrecio: "15000" }]), 15000);
+});
+
+test("pagos: suma por forma de pago; efectivo de contado (1) o de venta a crédito (3)", () => {
+  assert.deepEqual(
+    resumirPagos(
+      [
+        { grupo: 1, monto: 10000 },
+        { grupo: 6, monto: "88000" },
+      ],
+      98000
+    ),
+    { efectivo: 10000, pos: 0, voucher: 0, transferencia: 88000, credito: 0 }
+  );
+  assert.deepEqual(
+    resumirPagos(
+      [
+        { grupo: 3, monto: 5000 },
+        { grupo: 4, monto: 2000 },
+        { grupo: 5, monto: 1000 },
+      ],
+      20000
+    ),
+    { efectivo: 5000, pos: 2000, voucher: 1000, transferencia: 0, credito: 12000 }
+  );
+});
+
+test("pagos: lo que no entró a caja es lo pasado a su cuenta; sin movimientos, todo", () => {
+  assert.deepEqual(resumirPagos([], 15000), { efectivo: 0, pos: 0, voucher: 0, transferencia: 0, credito: 15000 });
+  assert.deepEqual(resumirPagos([{ grupo: 1, monto: 20000 }], 15000).credito, 0);
 });
