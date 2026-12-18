@@ -1,7 +1,7 @@
 // Historial de cuentas cerradas. Correr con: pnpm test.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { diaLocal, resumenCerradas, partesPago, sumarPagos } from "../src/utils/cuentasAbiertasHistorial.ts";
+import { diaLocal, resumenCerradas, partesPago, sumarPagos, montoCerrada } from "../src/utils/cuentasAbiertasHistorial.ts";
 
 test("resumen del día: cobradas, a crédito y anuladas, con cantidad y total", () => {
   const r = resumenCerradas([
@@ -88,4 +88,21 @@ test("sumarPagos: total del día por forma de pago, sin las anuladas", () => {
     {},
   ];
   assert.deepEqual(sumarPagos(cuentas), { efectivo: 15000, pos: 0, voucher: 0, transferencia: 88000, credito: 15000 });
+});
+
+test("cerradas: cuenta lo cobrado (la venta), no lo anotado; las anuladas, lo anotado", () => {
+  const cuentas = [
+    { CuentaAbiertaEstado: "C", total: 28000, cobrado: 20000 },
+    { CuentaAbiertaEstado: "C", total: 16000, cobrado: 15000 },
+    { CuentaAbiertaEstado: "R", total: 30000, cobrado: 30000 },
+    { CuentaAbiertaEstado: "X", total: 8000, cobrado: null },
+  ];
+  assert.deepEqual(resumenCerradas(cuentas), {
+    cobradas: { cantidad: 2, total: 35000 },
+    credito: { cantidad: 1, total: 30000 },
+    anuladas: { cantidad: 1, total: 8000 },
+  });
+  assert.equal(montoCerrada(cuentas[0]), 20000);
+  assert.equal(montoCerrada(cuentas[3]), 8000);
+  assert.equal(montoCerrada({ CuentaAbiertaEstado: "C", total: 5000 }), 5000, "sin cobrado (API vieja): lo anotado");
 });

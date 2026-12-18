@@ -2,7 +2,15 @@
 
 interface CuentaCerrada {
   CuentaAbiertaEstado: string;
+  /** Lo anotado. */
   total: number;
+  /** Total de la venta con que se cerró; null en las anuladas. */
+  cobrado?: number | null;
+}
+
+/** Monto de una cuenta cerrada: lo que se cobró (puede no ser lo anotado); sin venta, lo anotado. */
+export function montoCerrada(c: CuentaCerrada): number {
+  return c.cobrado != null ? Number(c.cobrado) : Number(c.total);
 }
 
 interface Grupo {
@@ -10,11 +18,11 @@ interface Grupo {
   total: number;
 }
 
-/** Cuántas cuentas y cuánta plata se cobraron, se pasaron a crédito y se anularon. */
+/** Cuántas cuentas y cuánta plata se cobraron, se pasaron a crédito y se anularon (lo cobrado; las anuladas, lo anotado). */
 export function resumenCerradas(cuentas: CuentaCerrada[]) {
   const grupo = (estado: string): Grupo => {
     const delEstado = cuentas.filter((c) => c.CuentaAbiertaEstado === estado);
-    return { cantidad: delEstado.length, total: delEstado.reduce((a, c) => a + Number(c.total), 0) };
+    return { cantidad: delEstado.length, total: delEstado.reduce((a, c) => a + montoCerrada(c), 0) };
   };
   return { cobradas: grupo("C"), credito: grupo("R"), anuladas: grupo("X") };
 }

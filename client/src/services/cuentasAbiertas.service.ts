@@ -39,6 +39,8 @@ export interface CuentaAbierta {
   total: number;
   /** Sólo en las cerradas: cómo se cobró la venta (null si se anuló). */
   pagos?: PagosCuenta | null;
+  /** Sólo en las cerradas: total de la venta (puede no ser `total`); null si se anuló. */
+  cobrado?: number | null;
 }
 
 const falla = (error: unknown, mensaje: string) => {

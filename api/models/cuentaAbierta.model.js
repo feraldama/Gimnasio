@@ -132,14 +132,14 @@ async function listar({ localId, estados = [ESTADOS.ABIERTA], cierre = null }) {
 }
 
 /**
- * Agrega a cada cuenta cerrada cómo se cobró su venta (utils/cuentaAbierta.resumirPagos);
- * null si no tiene venta (anulada). Los cobros de crédito posteriores llevan
+ * Agrega a cada cuenta cerrada cómo se cobró su venta (utils/cuentaAbierta.resumirPagos)
+ * y cuánto (`cobrado`); null si no tiene venta (anulada). Los cobros de crédito posteriores llevan
  * el mismo VentaId pero no son del cobro de la cuenta: se dejan afuera, como
  * en movimientosDia.
  */
 async function conPagos(cuentas) {
   const ventaIds = cuentas.map((c) => c.VentaId).filter((v) => v != null);
-  if (ventaIds.length === 0) return cuentas.map((c) => ({ ...c, pagos: null }));
+  if (ventaIds.length === 0) return cuentas.map((c) => ({ ...c, pagos: null, cobrado: null }));
   const [ventas] = await db
     .promise()
     .query("SELECT VentaId, Total FROM venta WHERE VentaId = ANY(?::int[])", [ventaIds]);
@@ -153,9 +153,11 @@ async function conPagos(cuentas) {
   );
   return cuentas.map((c) => {
     const venta = ventas.find((v) => Number(v.VentaId) === Number(c.VentaId));
-    if (!venta) return { ...c, pagos: null };
+    if (!venta) return { ...c, pagos: null, cobrado: null };
     const propios = movs.filter((m) => Number(m.VentaId) === Number(c.VentaId));
-    return { ...c, pagos: resumirPagos(propios, venta.Total) };
+    // cobrado: el total de la venta. Puede no ser lo anotado (`total`): si el
+    // carrito se cambió antes de cobrar, o si los combos se aplicaron después.
+    return { ...c, pagos: resumirPagos(propios, venta.Total), cobrado: Number(venta.Total) };
   });
 }
 

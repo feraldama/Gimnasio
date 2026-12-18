@@ -644,6 +644,56 @@ describe(
       }
     });
 
+    test("S20: cobrado es el total de la venta, aunque el carrito no coincida con lo anotado", async () => {
+      const hoy = (await q("SELECT to_char(CURRENT_DATE, 'YYYY-MM-DD') AS d"))[0].d;
+      // Anotado: 1 × 5.000; en el carrito se cobró 2 × 20.000 = 40.000.
+      const id = (await abrir(cajero, { Nombre: "TEST-CTAAB COBRADO DISTINTO" })).body.data.CuentaAbiertaId;
+      await anotar(cajero, id, { ProductoId: ids.producto, Cantidad: 1, Precio: 5000 });
+      const v = await confirmar(id, { pagos: { Efectivo: 40000 } });
+      assert.equal(v.status, 201, v.body.message);
+      const r = await llamar(ctrl.listar, req(cajero, { query: { estado: "C,R,X", fecha: hoy } }));
+      const c = r.body.data.find((x) => x.CuentaAbiertaId === id);
+      assert.equal(c.total, 5000, "lo anotado no cambia");
+      assert.equal(c.cobrado, 40000);
+      const det = await llamar(ctrl.obtener, req(cajero, { params: { id } }));
+      assert.equal(det.body.data.cobrado, 40000);
+      // Anulada: sin venta, sin cobrado.
+      const anulada = r.body.data.find((x) => x.CuentaAbiertaEstado === "X");
+      if (anulada) assert.equal(anulada.cobrado, null);
+    });
+
+    test("S20: corregir el medio de cobro en Corrección de caja cambia la forma de pago de la cuenta", async () => {
+      const hoy = (await q("SELECT to_char(CURRENT_DATE, 'YYYY-MM-DD') AS d"))[0].d;
+      // Corrección de caja corrige movimientos de un turno: apertura del cajero antes de cobrar.
+      const apertura = (
+        await q(
+          `INSERT INTO registrodiariocaja (CajaId, RegistroDiarioCajaFecha, TipoGastoId, TipoGastoGrupoId,
+             RegistroDiarioCajaDetalle, RegistroDiarioCajaMonto, UsuarioId)
+           VALUES (?, NOW(), 2, 2, 'TEST-CTAAB apertura', 0, ?)`,
+          [ids.caja, cajero.id]
+        )
+      ).insertId;
+      try {
+        const id = await cuentaConConsumo("TEST-CTAAB CAMBIO MEDIO");
+        const v = await confirmar(id, { pagos: { Efectivo: 40000 } });
+        assert.equal(v.status, 201, v.body.message);
+        const [mov] = await q("SELECT RegistroDiarioCajaId AS rid FROM registrodiariocaja WHERE VentaId = ? AND TipoGastoId = 2", [
+          v.body.data.VentaId,
+        ]);
+        const r = await llamar(
+          corrCtrl.cambiarMedio,
+          req(admin, { params: { id: String(mov.rid) }, body: { medio: "TRANSFERENCIA", motivo: "TEST-CTAAB era transferencia" } })
+        );
+        assert.equal(r.status, 200, r.body.message);
+        const lista = await llamar(ctrl.listar, req(cajero, { query: { estado: "C,R,X", fecha: hoy } }));
+        assert.deepEqual(lista.body.data.find((x) => x.CuentaAbiertaId === id).pagos, {
+          efectivo: 0, pos: 0, voucher: 0, transferencia: 40000, credito: 0,
+        });
+      } finally {
+        await q("DELETE FROM registrodiariocaja WHERE RegistroDiarioCajaId = ?", [apertura]);
+      }
+    });
+
     test("S16 historial: cerradas de un día, las últimas primero, sólo del local", async () => {
       const dia = async (sql) => (await q(`SELECT to_char(${sql}, 'YYYY-MM-DD') AS d`))[0].d;
       const hoy = await dia("CURRENT_DATE");

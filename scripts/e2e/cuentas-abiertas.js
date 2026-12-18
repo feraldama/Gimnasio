@@ -192,7 +192,8 @@ const q = (sql, p) => new Promise((res, rej) => db.query(sql, p || [], (e, r) =>
     const efectivo = p.locator("#efectivo-input");
     await efectivo.click();
     await pausa(200);
-    await efectivo.pressSequentially("45000", { delay: 60 });
+    // Paga con 50.000 una cuenta de 45.000: el vuelto no es parte del cobro (G).
+    await efectivo.pressSequentially("50000", { delay: 60 });
     await pausa(300);
     await shot("A5-pago.png");
     await p.getByRole("button", { name: "Facturar" }).click();
@@ -501,6 +502,17 @@ const q = (sql, p) => new Promise((res, rej) => db.query(sql, p || [], (e, r) =>
     chequear("G: la tarjeta dice cómo se cobró (Fede: efectivo 30.000)", (await tG.getByText(/^Efectivo 30\.000$/).count()) >= 1);
     chequear("G: lo pasado a su cuenta también (Gary: 20.000)",
       (await cerrada("E2E Gary").first().getByText(/^A su cuenta 20\.000$/).count()) >= 1);
+    chequear("G: con vuelto, el efectivo es lo cobrado (Nino pagó 50.000 una de 45.000)",
+      (await cerrada("E2E Nino").first().getByText(/^Efectivo 45\.000$/).count()) >= 1);
+    const tDani = cerrada("E2E Dani").first();
+    chequear("G: cobrada distinto de lo anotado: muestra lo cobrado y aclara lo anotado (Dani 20.000 / 28.000)",
+      (await tDani.locator(".text-xl").innerText()).trim() === "20.000" &&
+      (await tDani.getByText(/^Anotado 28\.000$/).count()) >= 1);
+    const resumen = await p.getByText(/Cobradas: \d+ · Gs\./).innerText();
+    const formas = [...resumen.matchAll(/(Efectivo|Transferencia|POS|Voucher) Gs\. ([\d.]+)/g)]
+      .reduce((a, m) => a + Number(m[2].replace(/\./g, "")), 0);
+    const cobradasTotal = Number(resumen.match(/Cobradas: \d+ · Gs\. ([\d.]+)/)[1].replace(/\./g, ""));
+    chequear("G: 'Cobradas Gs.' coincide con lo que entró por forma de pago", cobradasTotal === formas);
     chequear("G: el resumen suma por forma de pago", (await p.getByText(/Por forma de pago: .*Efectivo Gs\. [\d.]+/).count()) === 1);
     chequear("G: la pestaña dice Cuentas abiertas", (await p.title()) === "Cuentas abiertas");
     await shot("G-cerradas.png");

@@ -51,6 +51,7 @@ import { agruparLineas } from "../../utils/cuentasAbiertasLineas";
 import {
   antiguedad,
   diaLocal,
+  montoCerrada,
   ordenarPorAntiguedad,
   partesPago,
   resumenCerradas,
@@ -687,7 +688,13 @@ function HistorialCerradas({
                     <span className={`whitespace-nowrap rounded px-1.5 py-0.5 text-xs font-medium ${e?.clase ?? ""}`}>
                       {e?.texto ?? c.CuentaAbiertaEstado}
                     </span>
-                    <div className="font-num text-xl font-bold text-text-strong">{formatMiles(c.total)}</div>
+                    <div className="font-num text-xl font-bold text-text-strong">{formatMiles(montoCerrada(c))}</div>
+                    {/* Se cobró distinto de lo anotado (carrito cambiado o combos aplicados después). */}
+                    {c.cobrado != null && Number(c.cobrado) !== Number(c.total) && (
+                      <div className="text-xs text-warning-700">
+                        Anotado <span className="font-num">{formatMiles(c.total)}</span>
+                      </div>
+                    )}
                     <button
                       type="button"
                       className={LINK_TACTIL}
@@ -1396,6 +1403,11 @@ function ModalDetalle({ cuenta: c, onClose }: { cuenta: CuentaAbierta; onClose: 
       </table>
       <div className="text-right text-sm">
         Total: <span className="font-num font-semibold text-text-strong">Gs. {formatMiles(c.total)}</span>
+        {c.cobrado != null && Number(c.cobrado) !== Number(c.total) && (
+          <span className="text-warning-700">
+            {" · "}se cobró <span className="font-num font-semibold">Gs. {formatMiles(c.cobrado)}</span>
+          </span>
+        )}
       </div>
     </Modal>
   );
