@@ -67,6 +67,44 @@ export function diaLocal(d: Date = new Date()): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+// ---- Cerradas por turno de caja (de la apertura al cierre, aunque pase la medianoche) ----
+
+export interface TurnoCaja {
+  /** Id de la apertura de caja. */
+  id: number;
+  caja: string | null;
+  usuario: string;
+  apertura: string;
+  /** null: la caja sigue abierta. */
+  cierre: string | null;
+  /** Cuentas cerradas en el turno. */
+  cantidad: number;
+  /** Es del usuario que está mirando. */
+  propio: boolean;
+}
+
+/** Turno que se muestra al entrar: el último propio o, si no hay, el último (vienen del más nuevo al más viejo). */
+export function turnoInicial(turnos: TurnoCaja[]): number | null {
+  return (turnos.find((t) => t.propio) ?? turnos[0])?.id ?? null;
+}
+
+/** "19/12 18:16 a 20/12 12:32 · Seba · 36 cuentas"; si cerró el mismo día, la fecha va una sola vez. */
+export function textoTurno(t: TurnoCaja): string {
+  const partes = (f: string) => {
+    const d = new Date(f);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return { dia: `${pad(d.getDate())}/${pad(d.getMonth() + 1)}`, hora: `${pad(d.getHours())}:${pad(d.getMinutes())}` };
+  };
+  const a = partes(t.apertura);
+  let rango = `${a.dia} ${a.hora}, sin cerrar`;
+  if (t.cierre) {
+    const c = partes(t.cierre);
+    const mismoDia = diaLocal(new Date(t.apertura)) === diaLocal(new Date(t.cierre));
+    rango = `${a.dia} ${a.hora} a ${mismoDia ? "" : `${c.dia} `}${c.hora}`;
+  }
+  return `${rango} · ${t.usuario} · ${t.cantidad} ${t.cantidad === 1 ? "cuenta" : "cuentas"}`;
+}
+
 // ---- Cuentas abiertas de días anteriores ("reclamarles al día siguiente") ----
 
 /** Días calendario (en la hora de la compu) desde que se abrió la cuenta, y su texto. */

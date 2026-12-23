@@ -749,5 +749,84 @@ describe(
       assert.ok(sinFecha.body.data.some((c) => c.CuentaAbiertaId === abierta));
       assert.ok(!sinFecha.body.data.some((c) => c.CuentaAbiertaId === h1));
     });
+    test("S23: las cerradas por turno de caja, aunque el turno cruce la medianoche", async () => {
+      const mov = async (user, tipo, fecha) =>
+        (
+          await q(
+            `INSERT INTO registrodiariocaja (CajaId, RegistroDiarioCajaFecha, TipoGastoId, TipoGastoGrupoId,
+               RegistroDiarioCajaDetalle, RegistroDiarioCajaMonto, UsuarioId)
+             VALUES (?, ?, ?, 2, 'TEST-CTAAB', 0, ?)`,
+            [ids.caja, fecha, tipo, user.id]
+          )
+        ).insertId;
+      const cerrada = async (user, nombre, estado, cierre) =>
+        (
+          await q(
+            `INSERT INTO cuentaabierta (CuentaAbiertaNombre, LocalId, CuentaAbiertaEstado, CuentaAbiertaFecha,
+               UsuarioId, CuentaAbiertaCierre, CuentaAbiertaUsuarioCierre)
+             VALUES (?, 1, ?, ?, ?, ?, ?)`,
+            [`TEST-CTAAB ${nombre}`, estado, cierre, user.id, cierre, user.id]
+          )
+        ).insertId;
+      // Días relativos a hoy: la lista de turnos sólo mira los últimos meses.
+      const dia = (n) => {
+        const d = new Date(Date.now() - n * 86400000);
+        const p = (x) => String(x).padStart(2, "0");
+        return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+      };
+      const t1 = await mov(cajero, 2, `${dia(9)} 18:16:00`);
+      const antes = await cerrada(cajero, "T sabado", "C", `${dia(9)} 23:49:00`);
+      const despues = await cerrada(cajero, "T madrugada", "X", `${dia(8)} 02:35:00`);
+      const deOtro = await cerrada(admin, "T de otro", "X", `${dia(8)} 02:36:00`);
+      await mov(cajero, 1, `${dia(8)} 12:32:00`);
+      const suelta = await cerrada(cajero, "T sin caja", "X", `${dia(8)} 12:32:30`);
+      const t2 = await mov(cajero, 2, `${dia(8)} 12:33:00`);
+      const domingo = await cerrada(cajero, "T domingo", "C", `${dia(8)} 19:00:00`);
+      await mov(cajero, 1, `${dia(8)} 23:14:00`);
+
+      const porTurno = async (turno, extra = {}) =>
+        llamar(ctrl.listar, req(cajero, { query: { estado: "C,R,X", turno: String(turno), ...extra } }));
+      const idsDe = (r) => r.body.data.map((c) => c.CuentaAbiertaId);
+      assert.deepEqual(idsDe(await porTurno(t1)), [despues, antes], "las últimas primero, a los dos lados de las 12");
+      assert.deepEqual(idsDe(await porTurno(t2)), [domingo]);
+      const todas = [...idsDe(await porTurno(t1)), ...idsDe(await porTurno(t2))];
+      assert.ok(!todas.includes(suelta) && !todas.includes(deOtro));
+
+      // Por día sigue igual: ahí se ven todas las de esa fecha.
+      const porDia = idsDe(await llamar(ctrl.listar, req(cajero, { query: { estado: "C,R,X", fecha: dia(8) } })));
+      for (const id of [despues, deOtro, suelta, domingo]) assert.ok(porDia.includes(id));
+      assert.ok(!porDia.includes(antes));
+
+      const lista = await llamar(ctrl.turnos, req(cajero));
+      assert.equal(lista.status, 200);
+      const mios = lista.body.data.filter((t) => t.usuario === cajero.id);
+      const a = mios.find((t) => t.id === t1);
+      const b = mios.find((t) => t.id === t2);
+      assert.equal(a.cantidad, 2);
+      assert.equal(a.propio, true);
+      assert.equal(new Date(a.cierre).getHours(), 12);
+      assert.equal(b.cantidad, 1);
+      assert.ok(mios.indexOf(b) < mios.indexOf(a), "el último turno primero");
+
+      // El otro local no los ve.
+      const otro = await llamar(ctrl.turnos, req(cajero2));
+      assert.ok(!otro.body.data.some((t) => t.id === t1 || t.id === t2));
+      const ajeno = await llamar(ctrl.listar, req(cajero2, { query: { estado: "C,R,X", turno: String(t1) } }));
+      assert.deepEqual(ajeno.body.data, []);
+
+      // Un turno abierto en una caja del local figura aunque no tenga cuentas.
+      await q("UPDATE caja SET LocalId = 1 WHERE CajaId = ?", [ids.caja]);
+      // Con fecha de mañana, para que no le toquen las que cerraron hoy los otros tests.
+      const t3 = await mov(cajero, 2, `${dia(-1)} 10:00:00`);
+      const abierto = (await llamar(ctrl.turnos, req(cajero))).body.data.find((t) => t.id === t3);
+      assert.equal(abierto.cierre, null);
+      assert.equal(abierto.cantidad, 0);
+
+      for (const malo of ["abc", "0", "-1", "1.5"]) assert.equal((await porTurno(malo)).status, 400);
+      assert.equal((await porTurno(t1, { fecha: dia(8) })).status, 400);
+
+      await q("DELETE FROM registrodiariocaja WHERE CajaId = ? AND RegistroDiarioCajaDetalle = 'TEST-CTAAB'", [ids.caja]);
+      await q("UPDATE caja SET LocalId = 0 WHERE CajaId = ?", [ids.caja]);
+    });
   }
 );

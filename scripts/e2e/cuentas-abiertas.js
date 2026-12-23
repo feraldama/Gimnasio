@@ -9,7 +9,8 @@
 //   E) caja única, "Más usados", "3" + botón, "2 grip", cancha a mano, nombre
 //      repetido.
 //   F) Deshacer, líneas agrupadas en la tarjeta y el POS, cobrar desde Anotar.
-//   G) historial de cerradas: estado, venta, forma de pago, resumen, buscador, detalle, otro día.
+//   G) historial de cerradas: estado, venta, forma de pago, resumen, buscador, detalle; por turno
+//      (también el que cruza la medianoche) y por día.
 //   H) administrador sin local: elige el local, ve, abre y anota en ese local.
 //   I) cuentas de días anteriores: primero, con etiqueta "Abierta ayer" /
 //      "Abierta hace N días" y el aviso arriba (no en Cerradas).
@@ -528,10 +529,30 @@ const q = (sql, p) => new Promise((res, rej) => db.query(sql, p || [], (e, r) =>
     await mG.getByRole("button", { name: "Cerrar" }).click();
     const ayer = new Date(Date.now() - 86400000);
     const pad = (n) => String(n).padStart(2, "0");
-    await p.getByLabel("Día de cierre").fill(`${ayer.getFullYear()}-${pad(ayer.getMonth() + 1)}-${pad(ayer.getDate())}`);
+    const diaAyer = `${ayer.getFullYear()}-${pad(ayer.getMonth() + 1)}-${pad(ayer.getDate())}`;
+    // El turno abrió ayer 18:16 y Nino se cobró ayer 23:49: se ve junto con lo de hoy.
+    const selTurno = p.getByLabel("Turno de caja");
+    chequear("G: arranca por turno, en el turno abierto del cajero",
+      /sin cerrar · vendedor/.test(await selTurno.locator("option:checked").innerText()));
+    const apertura = (await q(
+      "SELECT MAX(RegistroDiarioCajaId) AS m FROM registrodiariocaja WHERE UsuarioId = ? AND TipoGastoId = 2 AND TipoGastoGrupoId = 2", [USUARIO]))[0].m;
+    await q("UPDATE registrodiariocaja SET RegistroDiarioCajaFecha = ? WHERE RegistroDiarioCajaId = ?", [`${diaAyer} 18:16:00`, apertura]);
+    await q("UPDATE cuentaabierta SET CuentaAbiertaCierre = ? WHERE CuentaAbiertaNombre = 'E2E Nino' AND CuentaAbiertaEstado = 'C'", [`${diaAyer} 23:49:00`]);
+    await p.getByLabel("Buscar cuenta cerrada").fill("");
+    await p.getByLabel("Actualizar cerradas").click();
+    await p.locator("option:checked", { hasText: "18:16, sin cerrar" }).waitFor({ state: "attached" });
+    await cerrada("E2E Fede").first().waitFor();
+    chequear("G: el turno que cruza la medianoche muestra lo de ayer y lo de hoy juntos",
+      (await cerrada("E2E Nino").count()) >= 1 && (await cerrada("E2E Fede").count()) === 1);
+    chequear("G: el total del turno no cambia al cruzar la medianoche",
+      (await p.getByText(/Cobradas: \d+ · Gs\./).innerText()) === resumen);
+    await shot("G-turno.png");
+    await p.getByRole("button", { name: "Por día" }).click();
+    await p.getByLabel("Día de cierre").fill(diaAyer);
+    await cerrada("E2E Nino").first().waitFor();
     await p.getByText(/No se cerró ninguna cuenta ese día|Ninguna cuenta coincide|Cerrada/).first().waitFor();
     await pausa(500);
-    chequear("G: otro día no muestra las de hoy", (await cerrada("E2E Fede").count()) === 0);
+    chequear("G: por día, ayer no muestra las de hoy", (await cerrada("E2E Fede").count()) === 0);
     await p.getByRole("tab", { name: "Cerradas" }).focus();
     await p.keyboard.press("ArrowLeft");
     chequear("G: la flecha izquierda pasa a Abiertas con el foco",
@@ -578,7 +599,7 @@ const q = (sql, p) => new Promise((res, rej) => db.query(sql, p || [], (e, r) =>
         chequear("H: la cuenta se abre en el local elegido", Number((await cuentaEnBase("E2E Hilda"))?.LocalId) === 2);
         await pa.getByRole("dialog").getByRole("button", { name: "Listo" }).click();
         await pa.getByRole("tab", { name: "Cerradas" }).click();
-        await pa.getByText(/No se cerró ninguna cuenta ese día|Cobradas:/).first().waitFor();
+        await pa.getByText(/No se cerró ninguna cuenta|Cobradas:/).first().waitFor();
         chequear("H: Cerradas no da error para el admin", (await pa.getByText("Indicá el local").count()) === 0);
         await pa.reload();
         await pa.getByLabel("Local de las cuentas").waitFor();

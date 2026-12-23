@@ -33,6 +33,7 @@ import {
   editarCuenta,
   getCuentaAbierta,
   getCuentasAbiertas,
+  getTurnosCuentas,
   getProductosFrecuentes,
   quitarDeCuenta,
   type ProductoFrecuente,
@@ -57,7 +58,10 @@ import {
   resumenCerradas,
   resumenDiasAnteriores,
   sumarPagos,
+  textoTurno,
+  turnoInicial,
   type PagosCuenta,
+  type TurnoCaja,
 } from "../../utils/cuentasAbiertasHistorial";
 
 /**
@@ -102,6 +106,9 @@ const MAX_RESULTADOS = 12;
 
 const precioUnidad = (p: ProductoCatalogo) =>
   Number(p.ProductoPrecioUnitario || p.ProductoPrecioVenta || 0);
+
+/** El turno elegido si está en la lista; si no, el inicial. */
+const turnoDe = (ts: TurnoCaja[], id: number | null) => (ts.some((t) => t.id === id) ? id : turnoInicial(ts));
 
 const hora = (f: string | null) => {
   if (!f) return "";
@@ -566,7 +573,7 @@ const ESTADO_CIERRE: Record<string, { texto: string; clase: string }> = {
 };
 
 /**
- * Cuentas cerradas de un día (cobradas, pasadas a crédito o anuladas), para
+ * Cuentas cerradas de un turno de caja o de un día (cobradas, pasadas a crédito o anuladas), para
  * revisar después qué se anotó, quién cerró y con qué venta. Sólo lectura.
  */
 function HistorialCerradas({
@@ -579,24 +586,45 @@ function HistorialCerradas({
   onDetalle: (id: number) => void;
 }) {
   const hoy = diaLocal();
+  // Por turno: una noche que pasa de las 12 se ve entera, como el cierre de caja.
+  const [modo, setModo] = useState<"turno" | "dia">("turno");
+  const [turnos, setTurnos] = useState<TurnoCaja[]>([]);
+  // null = no eligió: el inicial (turnoInicial).
+  const [elegido, setElegido] = useState<number | null>(null);
   const [dia, setDia] = useState(hoy);
   const [cuentas, setCuentas] = useState<CuentaAbierta[]>([]);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filtro, setFiltro] = useState("");
 
+  // Sólo vale la última carga: al cambiar rápido de turno, una respuesta
+  // atrasada mostraría las cuentas de otro turno.
+  const ultimaCarga = useRef(0);
   const cargar = useCallback(async () => {
     if (!localId) return;
+    const esta = ++ultimaCarga.current;
     setCargando(true);
     try {
-      setCuentas(await getCuentasAbiertas(["C", "R", "X"], dia, localId));
+      let lista: CuentaAbierta[];
+      if (modo === "dia") {
+        lista = await getCuentasAbiertas(["C", "R", "X"], dia, localId);
+      } else {
+        const ts = await getTurnosCuentas(localId);
+        // El elegido, si está en la lista (al cambiar de local, no).
+        const id = turnoDe(ts, elegido);
+        lista = id ? await getCuentasAbiertas(["C", "R", "X"], undefined, localId, id) : [];
+        if (esta !== ultimaCarga.current) return;
+        setTurnos(ts);
+      }
+      if (esta !== ultimaCarga.current) return;
+      setCuentas(lista);
       setError(null);
     } catch (e) {
-      setError(mensaje(e, "No se pudieron cargar las cuentas"));
+      if (esta === ultimaCarga.current) setError(mensaje(e, "No se pudieron cargar las cuentas"));
     } finally {
-      setCargando(false);
+      if (esta === ultimaCarga.current) setCargando(false);
     }
-  }, [dia, localId]);
+  }, [modo, elegido, dia, localId]);
 
   useEffect(() => {
     cargar();
@@ -609,17 +637,51 @@ function HistorialCerradas({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-end gap-2">
-        <label className="text-sm text-text-muted">
-          Cerradas el día
+        <div role="group" aria-label="Ver las cerradas" className="flex overflow-hidden rounded-md border border-border">
+          {(
+            [
+              ["turno", "Por turno"],
+              ["dia", "Por día"],
+            ] as const
+          ).map(([k, texto]) => (
+            <button
+              key={k}
+              type="button"
+              aria-pressed={modo === k}
+              onClick={() => setModo(k)}
+              className={`min-h-[2.5rem] px-3 text-sm font-medium ${
+                modo === k ? "bg-brand-600 text-white" : "bg-surface text-text-muted hover:text-text"
+              }`}
+            >
+              {texto}
+            </button>
+          ))}
+        </div>
+        {modo === "dia" ? (
           <input
             type="date"
             value={dia}
             max={hoy}
             onChange={(e) => e.target.value && setDia(e.target.value)}
-            className="ml-2 rounded-md border border-border bg-surface px-2 py-1 text-text"
+            className="min-h-[2.5rem] rounded-md border border-border bg-surface px-2 text-text"
             aria-label="Día de cierre"
           />
-        </label>
+        ) : (
+          turnos.length > 0 && (
+            <select
+              value={turnoDe(turnos, elegido) ?? ""}
+              onChange={(e) => setElegido(Number(e.target.value))}
+              className="min-h-[2.5rem] max-w-full rounded-md border border-border bg-surface px-2 text-sm text-text"
+              aria-label="Turno de caja"
+            >
+              {turnos.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {textoTurno(t)}
+                </option>
+              ))}
+            </select>
+          )
+        )}
         <div className="min-w-[14rem] flex-1">
           <TextInput
             leftIcon={MagnifyingGlassIcon}
@@ -662,7 +724,13 @@ function HistorialCerradas({
       ) : visibles.length === 0 ? (
         <EmptyState
           icon={ClipboardDocumentListIcon}
-          title={cuentas.length ? "Ninguna cuenta coincide" : "No se cerró ninguna cuenta ese día"}
+          title={
+            cuentas.length
+              ? "Ninguna cuenta coincide"
+              : modo === "dia"
+                ? "No se cerró ninguna cuenta ese día"
+                : "No se cerró ninguna cuenta en este turno"
+          }
         />
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">

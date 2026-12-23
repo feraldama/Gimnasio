@@ -112,10 +112,101 @@ async function conItems(cuentas, { incluirAnulados }) {
 }
 
 /**
- * Cuentas de un local en los estados pedidos (por defecto, las abiertas). Con
- * `cierre` ("AAAA-MM-DD"), sólo las cerradas ese día, las últimas primero.
+ * Turno de caja de cada cuenta cerrada (`c`): el que tenía abierto quien la
+ * cerró. Es su última apertura hasta ese momento (la caja con la que cobra el
+ * POS) y el primer cierre posterior, como en utils/turnoCaja.cierreDeApertura.
+ * Va por fecha y usuario, no por la venta: una anulada no tiene venta y un
+ * crédito entero no deja movimiento de caja. Así cada cuenta es de un solo
+ * turno; la que se cerró sin caja abierta no es de ninguno.
  */
-async function listar({ localId, estados = [ESTADOS.ABIERTA], cierre = null }) {
+const SQL_TURNO_DE_CUENTA = `
+  JOIN LATERAL (
+    SELECT a.RegistroDiarioCajaId, a.CajaId, a.UsuarioId, a.RegistroDiarioCajaFecha
+      FROM registrodiariocaja a
+     WHERE a.UsuarioId = c.CuentaAbiertaUsuarioCierre
+       AND a.TipoGastoId = 2 AND a.TipoGastoGrupoId = 2
+       AND a.RegistroDiarioCajaFecha <= c.CuentaAbiertaCierre
+     ORDER BY a.RegistroDiarioCajaFecha DESC, a.RegistroDiarioCajaId DESC
+     LIMIT 1
+  ) ap ON TRUE
+  LEFT JOIN LATERAL (
+    SELECT x.RegistroDiarioCajaFecha
+      FROM registrodiariocaja x
+     WHERE x.CajaId = ap.CajaId AND x.UsuarioId = ap.UsuarioId
+       AND x.TipoGastoId = 1 AND x.TipoGastoGrupoId = 2
+       AND x.RegistroDiarioCajaId > ap.RegistroDiarioCajaId
+     ORDER BY x.RegistroDiarioCajaId
+     LIMIT 1
+  ) ci ON TRUE`;
+const EN_TURNO = "(ci.RegistroDiarioCajaFecha IS NULL OR c.CuentaAbiertaCierre <= ci.RegistroDiarioCajaFecha)";
+
+/**
+ * Turnos de caja para elegir en el historial, el último primero: los que
+ * tienen cuentas cerradas del local en los últimos `dias`, más los que siguen
+ * abiertos en una caja del local aunque todavía no tengan ninguna.
+ */
+async function turnos({ localId, usuarioId, dias = 60 }) {
+  const [rows] = await db.promise().query(
+    `WITH con_cuentas AS (
+       SELECT ap.RegistroDiarioCajaId AS ap_id, COUNT(*)::int AS cantidad
+         FROM cuentaabierta c ${SQL_TURNO_DE_CUENTA}
+        WHERE c.LocalId = ? AND c.CuentaAbiertaEstado IN ('C', 'R', 'X')
+          AND c.CuentaAbiertaCierre >= CURRENT_DATE - ?::int AND ${EN_TURNO}
+        GROUP BY ap.RegistroDiarioCajaId
+     ), elegidos AS (
+       SELECT ap_id, cantidad FROM con_cuentas
+       UNION ALL
+       SELECT a.RegistroDiarioCajaId, 0
+         FROM registrodiariocaja a JOIN caja k ON k.CajaId = a.CajaId
+        WHERE k.LocalId = ? AND a.TipoGastoId = 2 AND a.TipoGastoGrupoId = 2
+          AND a.RegistroDiarioCajaFecha >= CURRENT_DATE - ?::int
+          AND NOT EXISTS (
+            SELECT 1 FROM registrodiariocaja x
+             WHERE x.CajaId = a.CajaId AND x.UsuarioId = a.UsuarioId AND x.TipoGastoGrupoId = 2
+               AND x.TipoGastoId IN (1, 2) AND x.RegistroDiarioCajaId > a.RegistroDiarioCajaId)
+          AND a.RegistroDiarioCajaId NOT IN (SELECT ap_id FROM con_cuentas)
+     )
+     SELECT e.ap_id AS id, k.CajaDescripcion AS caja, a.UsuarioId AS usuario,
+            a.RegistroDiarioCajaFecha AS apertura, e.cantidad AS cantidad,
+            (SELECT x.RegistroDiarioCajaFecha FROM registrodiariocaja x
+              WHERE x.CajaId = a.CajaId AND x.UsuarioId = a.UsuarioId
+                AND x.TipoGastoId = 1 AND x.TipoGastoGrupoId = 2
+                AND x.RegistroDiarioCajaId > a.RegistroDiarioCajaId
+              ORDER BY x.RegistroDiarioCajaId LIMIT 1) AS cierre
+       FROM elegidos e
+       JOIN registrodiariocaja a ON a.RegistroDiarioCajaId = e.ap_id
+       LEFT JOIN caja k ON k.CajaId = a.CajaId
+      ORDER BY a.RegistroDiarioCajaFecha DESC, a.RegistroDiarioCajaId DESC`,
+    [localId, dias, localId, dias]
+  );
+  // Armado a mano: config/db.js renombra las columnas que salen de una tabla.
+  return rows.map((r) => ({
+    id: Number(r.id),
+    caja: r.caja,
+    usuario: r.usuario,
+    apertura: r.apertura,
+    cierre: r.cierre,
+    cantidad: Number(r.cantidad),
+    propio: r.usuario === usuarioId,
+  }));
+}
+
+/**
+ * Cuentas de un local en los estados pedidos (por defecto, las abiertas). Con
+ * `cierre` ("AAAA-MM-DD"), sólo las cerradas ese día; con `turno` (id de la
+ * apertura de caja), sólo las cerradas en ese turno. Las últimas primero.
+ */
+async function listar({ localId, estados = [ESTADOS.ABIERTA], cierre = null, turno = null }) {
+  if (turno) {
+    const [delTurno] = await db.promise().query(
+      `${SQL_CUENTAS} ${SQL_TURNO_DE_CUENTA}
+        WHERE c.LocalId = ? AND c.CuentaAbiertaEstado = ANY(?::text[])
+          AND ap.RegistroDiarioCajaId = ? AND ${EN_TURNO}
+        ORDER BY c.CuentaAbiertaCierre DESC, c.CuentaAbiertaId DESC`,
+      [localId, estados, turno]
+    );
+    return conPagos(await conItems(delTurno, { incluirAnulados: false }));
+  }
   const [cuentas] = await db.promise().query(
     cierre
       ? `${SQL_CUENTAS}
@@ -364,6 +455,7 @@ async function reabrirPorVentaAnulada(conn, ventaId) {
 module.exports = {
   ESTADOS,
   listar,
+  turnos,
   obtener,
   crear,
   actualizar,

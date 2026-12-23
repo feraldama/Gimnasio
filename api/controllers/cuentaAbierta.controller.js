@@ -66,8 +66,25 @@ exports.listar = async (req, res) => {
       if (f.error) return res.status(400).json({ success: false, message: f.error });
       cierre = f.dia;
     }
-    const data = await Cuenta.listar({ localId, estados, cierre });
+    // turno: sólo las que se cerraron en ese turno de caja (id de su apertura).
+    let turno = null;
+    if (req.query.turno !== undefined) {
+      turno = idPositivo(req.query.turno);
+      if (!turno) return res.status(400).json({ success: false, message: "Turno inválido" });
+      if (cierre) return res.status(400).json({ success: false, message: "Elegí el día o el turno, no los dos" });
+    }
+    const data = await Cuenta.listar({ localId, estados, cierre, turno });
     res.json({ success: true, data });
+  } catch (e) {
+    responderError(res, e);
+  }
+};
+
+/** Turnos de caja del local, para ver las cerradas de un turno. */
+exports.turnos = async (req, res) => {
+  try {
+    const localId = await localDe(req, req.query.localId);
+    res.json({ success: true, data: await Cuenta.turnos({ localId, usuarioId: req.user.id }) });
   } catch (e) {
     responderError(res, e);
   }

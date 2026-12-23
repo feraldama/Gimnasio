@@ -106,3 +106,22 @@ test("cerradas: cuenta lo cobrado (la venta), no lo anotado; las anuladas, lo an
   assert.equal(montoCerrada(cuentas[3]), 8000);
   assert.equal(montoCerrada({ CuentaAbiertaEstado: "C", total: 5000 }), 5000, "sin cobrado (API vieja): lo anotado");
 });
+
+// ---- Cerradas por turno de caja ----
+import { textoTurno, turnoInicial } from "../src/utils/cuentasAbiertasHistorial.ts";
+
+const turno = (id: number, propio: boolean, cierre: string | null = null, cantidad = 0) => ({
+  id, propio, cierre, cantidad, caja: "CAJA VENDEDOR", usuario: "Seba", apertura: "2026-12-19T18:16:37",
+});
+
+test("turno inicial: el último propio; si no hay, el último del local", () => {
+  assert.equal(turnoInicial([turno(9, false), turno(8, true), turno(7, true)]), 8);
+  assert.equal(turnoInicial([turno(9, false), turno(7, false)]), 9);
+  assert.equal(turnoInicial([]), null);
+});
+
+test("texto del turno: cruza la medianoche con las dos fechas; el mismo día, una sola", () => {
+  assert.equal(textoTurno(turno(1, true, "2026-12-20T12:32:50", 36)), "19/12 18:16 a 20/12 12:32 · Seba · 36 cuentas");
+  assert.equal(textoTurno(turno(1, true, "2026-12-19T23:54:00", 1)), "19/12 18:16 a 23:54 · Seba · 1 cuenta");
+  assert.equal(textoTurno(turno(1, true)), "19/12 18:16, sin cerrar · Seba · 0 cuentas");
+});

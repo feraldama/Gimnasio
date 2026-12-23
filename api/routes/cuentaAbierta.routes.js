@@ -10,6 +10,7 @@ router.use(authMiddleware);
 router.get("/", requirePerm("CUENTASABIERTAS", "leer"), ctrl.listar);
 // Antes de "/:id", que si no la tomaría como un id.
 router.get("/frecuentes", requirePerm("CUENTASABIERTAS", "leer"), ctrl.frecuentes);
+router.get("/turnos", requirePerm("CUENTASABIERTAS", "leer"), ctrl.turnos);
 router.get("/:id", requirePerm("CUENTASABIERTAS", "leer"), ctrl.obtener);
 router.post("/", requirePerm("CUENTASABIERTAS", "crear"), ctrl.crear);
 router.put("/:id", requirePerm("CUENTASABIERTAS", "editar"), ctrl.actualizar);
