@@ -546,6 +546,20 @@ const q = (sql, p) => new Promise((res, rej) => db.query(sql, p || [], (e, r) =>
       (await cerrada("E2E Nino").count()) >= 1 && (await cerrada("E2E Fede").count()) === 1);
     chequear("G: el total del turno no cambia al cruzar la medianoche",
       (await p.getByText(/Cobradas: \d+ · Gs\./).innerText()) === resumen);
+    // Una venta que no pasó por una cuenta se informa aparte y entra en el total del turno.
+    const cobradoTurno = Number(resumen.match(/Cobradas: \d+ · Gs\. ([\d.]+)/)[1].replace(/\./g, "")) +
+      Number(resumen.match(/A su cuenta: \d+ · Gs\. ([\d.]+)/)[1].replace(/\./g, ""));
+    chequear("G: sin ventas directas no se habla de ellas", (await p.getByText(/Ventas directas/).count()) === 0);
+    await q("UPDATE cuentaabierta SET VentaId = NULL WHERE CuentaAbiertaNombre = 'E2E Fede'");
+    await p.getByLabel("Actualizar cerradas").click();
+    await p.getByText(/Ventas directas, sin cuenta: 1 · Gs\. 30\.000/).waitFor({ timeout: 10000 }).catch(() => {});
+    chequear("G: la venta directa se informa aparte", (await p.getByText(/Ventas directas, sin cuenta: 1 · Gs\. 30\.000/).count()) === 1);
+    await q("UPDATE cuentaabierta SET VentaId = ? WHERE CuentaAbiertaNombre = 'E2E Fede'", [cF.VentaId]);
+    const totTurno = await p.getByText(/Total de ventas del turno: Gs\./).innerText();
+    chequear("G: el total del turno suma cuentas y directas por forma de pago",
+      /Efectivo Gs\. [\d.]+/.test(totTurno) && Number(totTurno.match(/turno: Gs\. ([\d.]+)/)[1].replace(/\./g, "")) >= cobradoTurno);
+    await p.getByLabel("Actualizar cerradas").click();
+    await p.getByText(/Ventas directas/).waitFor({ state: "detached" });
     await shot("G-turno.png");
     await p.getByRole("button", { name: "Por día" }).click();
     await p.getByLabel("Día de cierre").fill(diaAyer);

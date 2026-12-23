@@ -74,6 +74,8 @@ exports.listar = async (req, res) => {
       if (cierre) return res.status(400).json({ success: false, message: "Elegí el día o el turno, no los dos" });
     }
     const data = await Cuenta.listar({ localId, estados, cierre, turno });
+    // Las cuentas no son todas las ventas del turno: las directas van aparte.
+    if (turno) return res.json({ success: true, data, directas: await Cuenta.ventasDirectas({ localId, turno }) });
     res.json({ success: true, data });
   } catch (e) {
     responderError(res, e);

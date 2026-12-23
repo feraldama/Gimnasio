@@ -33,6 +33,7 @@ import {
   editarCuenta,
   getCuentaAbierta,
   getCuentasAbiertas,
+  getCerradasDeTurno,
   getTurnosCuentas,
   getProductosFrecuentes,
   quitarDeCuenta,
@@ -59,9 +60,11 @@ import {
   resumenDiasAnteriores,
   sumarPagos,
   textoTurno,
+  totalTurno,
   turnoInicial,
   type PagosCuenta,
   type TurnoCaja,
+  type VentasDirectas,
 } from "../../utils/cuentasAbiertasHistorial";
 
 /**
@@ -593,6 +596,8 @@ function HistorialCerradas({
   const [elegido, setElegido] = useState<number | null>(null);
   const [dia, setDia] = useState(hoy);
   const [cuentas, setCuentas] = useState<CuentaAbierta[]>([]);
+  // Sólo por turno: lo vendido sin cuenta (por día, null).
+  const [directas, setDirectas] = useState<VentasDirectas | null>(null);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filtro, setFiltro] = useState("");
@@ -605,19 +610,21 @@ function HistorialCerradas({
     const esta = ++ultimaCarga.current;
     setCargando(true);
     try {
-      let lista: CuentaAbierta[];
+      let lista: CuentaAbierta[] = [];
+      let sinCuenta: VentasDirectas | null = null;
       if (modo === "dia") {
         lista = await getCuentasAbiertas(["C", "R", "X"], dia, localId);
       } else {
         const ts = await getTurnosCuentas(localId);
         // El elegido, si está en la lista (al cambiar de local, no).
         const id = turnoDe(ts, elegido);
-        lista = id ? await getCuentasAbiertas(["C", "R", "X"], undefined, localId, id) : [];
+        if (id) ({ cuentas: lista, directas: sinCuenta } = await getCerradasDeTurno(id, localId));
         if (esta !== ultimaCarga.current) return;
         setTurnos(ts);
       }
       if (esta !== ultimaCarga.current) return;
       setCuentas(lista);
+      setDirectas(sinCuenta);
       setError(null);
     } catch (e) {
       if (esta === ultimaCarga.current) setError(mensaje(e, "No se pudieron cargar las cuentas"));
@@ -631,7 +638,8 @@ function HistorialCerradas({
   }, [cargar]);
 
   const r = resumenCerradas(cuentas);
-  const porForma = partesPago(sumarPagos(cuentas));
+  const hayDirectas = directas !== null && directas.cantidad > 0;
+  const delTurno = hayDirectas ? totalTurno(cuentas, directas) : null;
   const visibles = filtrarCuentas(filtro, cuentas);
 
   return (
@@ -696,25 +704,30 @@ function HistorialCerradas({
         </Button>
       </div>
 
-      {!cargando && !error && cuentas.length > 0 && (
-        <p className="text-sm text-text-muted" aria-live="polite">
-          Cobradas: {r.cobradas.cantidad} · Gs. <span className="font-num">{formatMiles(r.cobradas.total)}</span>
-          {" · "}A su cuenta: {r.credito.cantidad} · Gs.{" "}
-          <span className="font-num">{formatMiles(r.credito.total)}</span>
-          {" · "}Anuladas: {r.anuladas.cantidad}
-          {porForma.length > 0 && (
+      {!cargando && !error && (cuentas.length > 0 || hayDirectas) && (
+        <div className="space-y-1 text-sm text-text-muted" aria-live="polite">
+          <p>
+            Cobradas: {r.cobradas.cantidad} · Gs. <span className="font-num">{formatMiles(r.cobradas.total)}</span>
+            {" · "}A su cuenta: {r.credito.cantidad} · Gs.{" "}
+            <span className="font-num">{formatMiles(r.credito.total)}</span>
+            {" · "}Anuladas: {r.anuladas.cantidad}
+            <FormasPago pagos={sumarPagos(cuentas)} />
+          </p>
+          {hayDirectas && delTurno && (
             <>
-              <br />
-              Por forma de pago:{" "}
-              {porForma.map((x, i) => (
-                <span key={x.forma}>
-                  {i > 0 && " · "}
-                  {x.forma} Gs. <span className="font-num font-medium text-text-strong">{formatMiles(x.monto)}</span>
-                </span>
-              ))}
+              <p>
+                Ventas directas, sin cuenta: {directas.cantidad} · Gs.{" "}
+                <span className="font-num">{formatMiles(directas.total)}</span>
+                <FormasPago pagos={directas.pagos} />
+              </p>
+              <p className="font-medium text-text">
+                Total de ventas del turno: Gs.{" "}
+                <span className="font-num font-bold text-text-strong">{formatMiles(delTurno.total)}</span>
+                <FormasPago pagos={delTurno.pagos} />
+              </p>
             </>
           )}
-        </p>
+        </div>
       )}
 
       {cargando ? (
@@ -1404,6 +1417,24 @@ const ESTADO_TEXTO: Record<string, string> = {
 };
 
 /** Todo lo anotado, también lo quitado, con quién y cuándo. */
+/** Renglón "Por forma de pago: Efectivo Gs. 10.000 · ..." de un resumen; nada si no entró plata. */
+function FormasPago({ pagos }: { pagos: PagosCuenta }) {
+  const formas = partesPago(pagos);
+  if (formas.length === 0) return null;
+  return (
+    <>
+      <br />
+      Por forma de pago:{" "}
+      {formas.map((x, i) => (
+        <span key={x.forma}>
+          {i > 0 && " · "}
+          {x.forma} Gs. <span className="font-num font-medium text-text-strong">{formatMiles(x.monto)}</span>
+        </span>
+      ))}
+    </>
+  );
+}
+
 /** "Efectivo 10.000 · Transferencia 88.000": cómo se cobró una cuenta cerrada. */
 function PagosTexto({ pagos, prefijo = "", className }: { pagos?: PagosCuenta | null; prefijo?: string; className?: string }) {
   const partes = partesPago(pagos);

@@ -83,9 +83,34 @@ export interface TurnoCaja {
   propio: boolean;
 }
 
-/** Turno que se muestra al entrar: el último propio o, si no hay, el último (vienen del más nuevo al más viejo). */
+/**
+ * Turno que se muestra al entrar: el último propio con cuentas (recién cerrada
+ * y reabierta la caja, el nuevo está vacío); sin turnos propios, el del local.
+ * Vienen del más nuevo al más viejo.
+ */
 export function turnoInicial(turnos: TurnoCaja[]): number | null {
-  return (turnos.find((t) => t.propio) ?? turnos[0])?.id ?? null;
+  const propios = turnos.filter((t) => t.propio);
+  const lista = propios.length ? propios : turnos;
+  return (lista.find((t) => t.cantidad > 0) ?? lista[0])?.id ?? null;
+}
+
+/** Ventas del turno que no pasaron por una cuenta (POS directo). */
+export interface VentasDirectas {
+  cantidad: number;
+  total: number;
+  pagos: PagosCuenta;
+}
+
+/** Todo lo vendido en el turno: las cuentas (sin las anuladas) más las ventas directas. */
+export function totalTurno(
+  cuentas: (CuentaCerrada & { pagos?: PagosCuenta | null })[],
+  directas: VentasDirectas,
+): { total: number; pagos: PagosCuenta } {
+  const r = resumenCerradas(cuentas);
+  return {
+    total: r.cobradas.total + r.credito.total + directas.total,
+    pagos: sumarPagos([...cuentas, directas]),
+  };
 }
 
 /** "19/12 18:16 a 20/12 12:32 · Seba · 36 cuentas"; si cerró el mismo día, la fecha va una sola vez. */

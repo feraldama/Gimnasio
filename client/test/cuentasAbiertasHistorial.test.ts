@@ -108,10 +108,29 @@ test("cerradas: cuenta lo cobrado (la venta), no lo anotado; las anuladas, lo an
 });
 
 // ---- Cerradas por turno de caja ----
-import { textoTurno, turnoInicial } from "../src/utils/cuentasAbiertasHistorial.ts";
+import { textoTurno, totalTurno, turnoInicial } from "../src/utils/cuentasAbiertasHistorial.ts";
 
 const turno = (id: number, propio: boolean, cierre: string | null = null, cantidad = 0) => ({
   id, propio, cierre, cantidad, caja: "CAJA VENDEDOR", usuario: "Seba", apertura: "2026-12-19T18:16:37",
+});
+
+test("turno inicial: el último propio con cuentas (recién reabierta la caja, el nuevo está vacío)", () => {
+  assert.equal(turnoInicial([turno(9, true), turno(8, true, "2026-12-20T12:32:50", 36)]), 8);
+  assert.equal(turnoInicial([turno(9, false, null, 5), turno(8, true)]), 8, "los propios primero, aunque estén vacíos");
+  assert.equal(turnoInicial([turno(9, false), turno(7, false, null, 2)]), 7);
+});
+
+test("total del turno: cuentas más ventas directas", () => {
+  const pagos = (o: object) => ({ efectivo: 0, pos: 0, voucher: 0, transferencia: 0, credito: 0, ...o });
+  const r = totalTurno(
+    [
+      { CuentaAbiertaEstado: "C", total: 28000, cobrado: 20000, pagos: pagos({ efectivo: 20000 }) },
+      { CuentaAbiertaEstado: "R", total: 10000, cobrado: 10000, pagos: pagos({ credito: 10000 }) },
+      { CuentaAbiertaEstado: "X", total: 99000, cobrado: null, pagos: null },
+    ],
+    { cantidad: 2, total: 40000, pagos: pagos({ efectivo: 15000, transferencia: 25000 }) },
+  );
+  assert.deepEqual(r, { total: 70000, pagos: pagos({ efectivo: 35000, transferencia: 25000, credito: 10000 }) });
 });
 
 test("turno inicial: el último propio; si no hay, el último del local", () => {

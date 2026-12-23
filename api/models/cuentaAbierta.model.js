@@ -16,6 +16,7 @@
 // cual; ver utils/errors.js).
 const db = require("../config/db");
 const { resumirPagos, totalCuentaConCombos } = require("../utils/cuentaAbierta");
+const { turnoDeApertura } = require("../utils/turnoCaja");
 
 const ESTADOS = { ABIERTA: "A", COBRADA: "C", CREDITO: "R", ANULADA: "X" };
 const CLIENTE_SIN_NOMBRE = 1;
@@ -141,9 +142,9 @@ const SQL_TURNO_DE_CUENTA = `
 const EN_TURNO = "(ci.RegistroDiarioCajaFecha IS NULL OR c.CuentaAbiertaCierre <= ci.RegistroDiarioCajaFecha)";
 
 /**
- * Turnos de caja para elegir en el historial, el último primero: los que
- * tienen cuentas cerradas del local en los últimos `dias`, más los que siguen
- * abiertos en una caja del local aunque todavía no tengan ninguna.
+ * Turnos de caja de los últimos `dias` para elegir en el historial, el último
+ * primero: los que tienen cuentas cerradas del local, más todos los de las
+ * cajas del local (aunque no tengan cuentas, pueden tener ventas directas).
  */
 async function turnos({ localId, usuarioId, dias = 60 }) {
   const [rows] = await db.promise().query(
@@ -160,10 +161,6 @@ async function turnos({ localId, usuarioId, dias = 60 }) {
          FROM registrodiariocaja a JOIN caja k ON k.CajaId = a.CajaId
         WHERE k.LocalId = ? AND a.TipoGastoId = 2 AND a.TipoGastoGrupoId = 2
           AND a.RegistroDiarioCajaFecha >= CURRENT_DATE - ?::int
-          AND NOT EXISTS (
-            SELECT 1 FROM registrodiariocaja x
-             WHERE x.CajaId = a.CajaId AND x.UsuarioId = a.UsuarioId AND x.TipoGastoGrupoId = 2
-               AND x.TipoGastoId IN (1, 2) AND x.RegistroDiarioCajaId > a.RegistroDiarioCajaId)
           AND a.RegistroDiarioCajaId NOT IN (SELECT ap_id FROM con_cuentas)
      )
      SELECT e.ap_id AS id, k.CajaDescripcion AS caja, a.UsuarioId AS usuario,
@@ -189,6 +186,57 @@ async function turnos({ localId, usuarioId, dias = 60 }) {
     cantidad: Number(r.cantidad),
     propio: r.usuario === usuarioId,
   }));
+}
+
+/**
+ * Ventas del local hechas en un turno de caja sin pasar por una cuenta (POS
+ * directo): cantidad, total y forma de pago. El turno sale de sus movimientos
+ * de caja (utils/turnoCaja.perteneceAlTurno); una venta toda a crédito no deja
+ * movimiento y va por usuario y fecha. Los cobros de crédito posteriores no
+ * cuentan, como en conPagos.
+ */
+async function ventasDirectas({ localId, turno }) {
+  const t = await turnoDeApertura(db.promise(), turno);
+  if (!t) return { cantidad: 0, total: 0, pagos: resumirPagos([], 0) };
+  const [ventas] = await db.promise().query(
+    `WITH movs AS (
+       SELECT r.VentaId, r.CajaId, r.UsuarioId, r.AperturaRef, r.RegistroDiarioCajaId
+         FROM registrodiariocaja r
+        WHERE r.VentaId IS NOT NULL AND r.TipoGastoId = 2
+          AND NOT (r.RegistroDiarioCajaDetalle LIKE 'Cobro Crédito%')
+     )
+     SELECT v.VentaId, v.Total
+       FROM venta v
+      WHERE v.AlmacenId = ?
+        AND NOT EXISTS (SELECT 1 FROM cuentaabierta c WHERE c.VentaId = v.VentaId)
+        AND (
+          v.VentaId IN (
+            SELECT m.VentaId FROM movs m
+             WHERE m.CajaId = ? AND m.UsuarioId = ?
+               AND (m.AperturaRef = ? OR (m.AperturaRef IS NULL
+                    AND m.RegistroDiarioCajaId >= ? AND m.RegistroDiarioCajaId <= COALESCE(?::int, 2147483647))))
+          OR (v.VentaUsuario = ?
+              AND v.VentaFecha >= (SELECT RegistroDiarioCajaFecha FROM registrodiariocaja WHERE RegistroDiarioCajaId = ?)
+              AND v.VentaFecha <= COALESCE(
+                (SELECT RegistroDiarioCajaFecha FROM registrodiariocaja WHERE RegistroDiarioCajaId = ?), 'infinity')
+              AND NOT EXISTS (SELECT 1 FROM movs m WHERE m.VentaId = v.VentaId))
+        )`,
+    [
+      localId, t.cajaId, t.usuarioId, t.aperturaId, t.aperturaId, t.cierreId,
+      // Las fechas se comparan en la base: un Date de JS las recorta a milisegundos.
+      t.usuarioId, t.aperturaId, t.cierreId,
+    ]
+  );
+  const total = ventas.reduce((a, v) => a + Number(v.Total), 0);
+  if (ventas.length === 0) return { cantidad: 0, total: 0, pagos: resumirPagos([], 0) };
+  const [movs] = await db.promise().query(
+    `SELECT r.TipoGastoGrupoId AS grupo, r.RegistroDiarioCajaMonto AS monto
+       FROM registrodiariocaja r
+      WHERE r.VentaId = ANY(?::int[]) AND r.TipoGastoId = 2
+        AND NOT (r.RegistroDiarioCajaDetalle LIKE 'Cobro Crédito%')`,
+    [ventas.map((v) => v.VentaId)]
+  );
+  return { cantidad: ventas.length, total, pagos: resumirPagos(movs, total) };
 }
 
 /**
@@ -456,6 +504,7 @@ module.exports = {
   ESTADOS,
   listar,
   turnos,
+  ventasDirectas,
   obtener,
   crear,
   actualizar,

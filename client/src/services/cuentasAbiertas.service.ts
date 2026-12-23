@@ -1,4 +1,4 @@
-import type { PagosCuenta, TurnoCaja } from "../utils/cuentasAbiertasHistorial";
+import type { PagosCuenta, TurnoCaja, VentasDirectas } from "../utils/cuentasAbiertasHistorial";
 import api from "./api";
 import type { AxiosError } from "axios";
 
@@ -50,14 +50,12 @@ const falla = (error: unknown, mensaje: string) => {
 
 /**
  * Sin fecha: las del estado pedido (por defecto, abiertas). Con fecha (AAAA-MM-DD): las cerradas ese día.
- * Con turno (id de la apertura de caja): las cerradas en ese turno; no va junto con fecha.
  * localId: sólo lo usa la API para un usuario sin local asignado (admin); a los demás les toca el suyo.
  */
 export const getCuentasAbiertas = async (
   estado?: EstadoCuenta[],
   fecha?: string,
   localId?: number | null,
-  turno?: number | null,
 ): Promise<CuentaAbierta[]> => {
   try {
     const r = await api.get("/cuentas-abiertas", {
@@ -65,10 +63,22 @@ export const getCuentasAbiertas = async (
         ...(estado?.length ? { estado: estado.join(",") } : {}),
         ...(fecha ? { fecha } : {}),
         ...(localId ? { localId } : {}),
-        ...(turno ? { turno } : {}),
       },
     });
     return r.data.data;
+  } catch (error) {
+    throw falla(error, "No se pudieron cargar las cuentas");
+  }
+};
+
+/** Cuentas cerradas en un turno de caja (id de su apertura) y las ventas del turno sin cuenta. */
+export const getCerradasDeTurno = async (
+  turno: number,
+  localId?: number | null,
+): Promise<{ cuentas: CuentaAbierta[]; directas: VentasDirectas }> => {
+  try {
+    const r = await api.get("/cuentas-abiertas", { params: { estado: "C,R,X", turno, ...(localId ? { localId } : {}) } });
+    return { cuentas: r.data.data, directas: r.data.directas };
   } catch (error) {
     throw falla(error, "No se pudieron cargar las cuentas");
   }

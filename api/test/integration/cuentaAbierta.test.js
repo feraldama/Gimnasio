@@ -828,5 +828,60 @@ describe(
       await q("DELETE FROM registrodiariocaja WHERE CajaId = ? AND RegistroDiarioCajaDetalle = 'TEST-CTAAB'", [ids.caja]);
       await q("UPDATE caja SET LocalId = 0 WHERE CajaId = ?", [ids.caja]);
     });
+    test("S24: el turno informa las ventas directas, sin cuenta, aparte", async () => {
+      const mov = async (tipo) =>
+        (
+          await q(
+            `INSERT INTO registrodiariocaja (CajaId, RegistroDiarioCajaFecha, TipoGastoId, TipoGastoGrupoId,
+               RegistroDiarioCajaDetalle, RegistroDiarioCajaMonto, UsuarioId)
+             VALUES (?, LOCALTIMESTAMP, ?, 2, 'TEST-CTAAB', 0, ?)`,
+            [ids.caja, tipo, cajero.id]
+          )
+        ).insertId;
+      const vender = async (cuentaId, op) => {
+        const r = await confirmar(cuentaId, op);
+        assert.equal(r.status, 201, r.body.message);
+        return r.body.data.VentaId;
+      };
+      const ver = async (user, turno) =>
+        (await llamar(ctrl.listar, req(user, { query: { estado: "C,R,X", turno: String(turno) } }))).body;
+      const nada = { cantidad: 0, total: 0, pagos: { efectivo: 0, pos: 0, voucher: 0, transferencia: 0, credito: 0 } };
+
+      await q("UPDATE caja SET LocalId = 1 WHERE CajaId = ?", [ids.caja]);
+      const t = await mov(2);
+      const cuenta = await cuentaConConsumo("TEST-CTAAB Directas");
+      await vender(cuenta);
+      assert.deepEqual((await ver(cajero, t)).directas, nada, "la venta de una cuenta no es directa");
+      await vender(undefined, { pagos: { Efectivo: 15000, Transferencia: 25000 } });
+      // A crédito entera: no deja movimiento de caja, va por usuario y fecha.
+      const credito = await vender(undefined, { clienteId: ids.cliente, pagos: { CuentaCliente: 40000 } });
+      // El POS manda la hora de la venta; este helper no.
+      await q("UPDATE venta SET VentaFecha = LOCALTIMESTAMP WHERE VentaId = ?", [credito]);
+      await mov(1);
+      const enCaja = { efectivo: 15000, pos: 0, voucher: 0, transferencia: 25000, credito: 40000 };
+      const r = await ver(cajero, t);
+      assert.deepEqual(r.data.map((x) => x.CuentaAbiertaId), [cuenta]);
+      assert.deepEqual(r.directas, { cantidad: 2, total: 80000, pagos: enCaja });
+
+      // Con la caja ya cerrada: ni a este turno ni al siguiente si no le toca.
+      await vender(undefined);
+      assert.equal((await ver(cajero, t)).directas.cantidad, 2);
+      const t2 = await mov(2);
+      await mov(1);
+      assert.deepEqual((await ver(cajero, t2)).directas, nada);
+      // Cargada después por corrección en el turno cerrado (AperturaRef): es de ese turno.
+      const tarde = await vender(undefined);
+      await q("UPDATE registrodiariocaja SET AperturaRef = ? WHERE VentaId = ?", [t2, tarde]);
+      assert.equal((await ver(cajero, t2)).directas.cantidad, 1);
+
+      // Un turno cerrado sin cuentas también figura: sus ventas directas se tienen que poder ver.
+      const lista = (await llamar(ctrl.turnos, req(cajero))).body.data;
+      assert.equal(lista.find((x) => x.id === t2)?.cantidad, 0);
+      assert.deepEqual((await ver(cajero2, t)).directas, nada, "otro local no las ve");
+      assert.equal("directas" in (await llamar(ctrl.listar, req(cajero))).body, false);
+
+      await q("DELETE FROM registrodiariocaja WHERE CajaId = ? AND RegistroDiarioCajaDetalle = 'TEST-CTAAB'", [ids.caja]);
+      await q("UPDATE caja SET LocalId = 0 WHERE CajaId = ?", [ids.caja]);
+    });
   }
 );
